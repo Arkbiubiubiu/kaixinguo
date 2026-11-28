@@ -623,9 +623,26 @@ fun PlayerScreen(
                     // B②：只有本集确实播过 ≥3s 才自动连播；否则（近尾瞬跳/没真播）不 autoNext，杜绝级联跳过。
                     if (PcStore.autoNextEpisode && playedThisEpisode >= 3_000L) index += 1
                 }
-                PcStore.deleteAfterFinish -> {
-                    // 旧版「看完自动删除」：最后一集播完把这条历史抹掉
-                    PcStore.removeHistory(seriesId)
+                else -> {
+                    // 本季最后一集播完了：多季剧要接「下一季第 1 集」（和安卓端一致）。
+                    // 上游没有直接的“下一季”接口，用 SeasonService.next 按 season_index 从同族里找（shared 逻辑）。
+                    if (PcStore.autoNextEpisode && !embedded) {
+                        scope.launch {
+                            val next = withContext(Dispatchers.IO) {
+                                runCatching { com.hongguotv.pad.SeasonService.next(seriesId) }.getOrNull()
+                            }
+                            if (!next.isNullOrEmpty()) {
+                                onSwitchSeries(next)      // = 进下一季、从第 1 集播
+                            } else {
+                                // 已经是最后一季了：按设置抹掉观看记录，控制栏亮出来，别让用户以为卡死
+                                if (PcStore.deleteAfterFinish) PcStore.removeHistory(seriesId)
+                                toast = "已经是最后一集了"
+                            }
+                        }
+                    } else if (PcStore.deleteAfterFinish) {
+                        // 旧版「看完自动删除」：最后一集播完把这条历史抹掉
+                        PcStore.removeHistory(seriesId)
+                    }
                 }
             }
         }
