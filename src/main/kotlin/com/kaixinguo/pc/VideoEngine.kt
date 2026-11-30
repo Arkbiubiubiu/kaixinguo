@@ -111,9 +111,31 @@ class VideoEngine(private val sourceUrl: String) {
         val exe = Ffmpeg.binary() ?: error("缺少 ffmpeg")
         val p = ProcessBuilder(exe.absolutePath, "-hide_banner", "-i", sourceUrl)
             .redirectErrorStream(true).start()
-        val text = runCatching { p.inputStream.bufferedReader().readText() }.getOrDefault("")
-        p.waitFor(8, TimeUnit.SECONDS)
-        p.destroy()
+        // 关键治本：以前这里 `p.inputStream.readText()` 会把整个进程输出读到 EOF 才返回，
+        // 而它排在 waitFor(8s) 之前 —— 一旦上游 CDN 连上后挂起、ffmpeg 探测不退出，
+        // readText() 就永久阻塞，整个「起播」卡在 probe 里（用户看到的是每集之间黑屏转圈几十秒）。
+        // 现在改成：后台线程持续读输出，主线程最多等 5 秒就强杀，用已读到的输出继续（正常<1s，异常≤5s）。
+        val sb = StringBuilder()
+        val reader = Thread {
+            runCatching {
+                p.inputStream.bufferedReader().use { r ->
+                    val buf = CharArray(4096)
+                    while (true) {
+                        val n = r.read(buf)
+                        if (n < 0) break
+                        synchronized(sb) { sb.append(buf, 0, n) }
+                        // 探测只需头部：拿到 Video 行和 Duration 就足够，别等整段
+                        synchronized(sb) {
+                            if (sb.contains("Duration:") && sb.contains("Video: ")) return@use
+                        }
+                    }
+                }
+            }
+        }.apply { isDaemon = true; start() }
+        runCatching { p.waitFor(5, TimeUnit.SECONDS) }
+        runCatching { p.destroyForcibly() }
+        runCatching { reader.join(300) }
+        val text = synchronized(sb) { sb.toString() }
 
         val duration = Regex("Duration: (\\d+):(\\d+):(\\d+\\.\\d+)").find(text)?.let { m ->
             val (h, mnt, s) = m.destructured

@@ -567,7 +567,13 @@ fun PlayerScreen(
         engineReadyAt = System.currentTimeMillis()
         playedThisEpisode = 0L
         withContext(Dispatchers.IO) {
+            val _pt0 = System.currentTimeMillis()
             runCatching { eng.probe() }
+            val _pms = System.currentTimeMillis() - _pt0
+            if (_pms > 1_500) runCatching {
+                java.io.File(System.getProperty("user.home"), "kaixinguo-player-trace.log")
+                    .appendText("${System.currentTimeMillis()}\tSLOWPROBE idx=$index ms=$_pms\n")
+            }
             eng.setVolume(if (muted) 0f else volume)
             eng.setSpeed(speed)
             // 起播位置（A/B/C 治本）：
