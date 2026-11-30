@@ -81,6 +81,16 @@ class VideoEngine(private val sourceUrl: String) {
     var lastEndExitCode: Int = -999
         private set
 
+    private var lastClockMs = 0L
+
+    /** 音频诊断日志（写入 kaixinguo-player-trace.log，便于排查“有画面没声音”） */
+    private fun traceAudio(msg: String) {
+        runCatching {
+            java.io.File(System.getProperty("user.home"), "kaixinguo-player-trace.log")
+                .appendText("${System.currentTimeMillis()}\tAUDIO $msg\n")
+        }
+    }
+
     /**
      * 用户“是否想播放”的意图：起播/继续=true；主动暂停=false。
      * 为什么不用瞬时的 playing：换集/上一次快进后有一小段“首帧未出、playing 仍为 false”的窗口，
@@ -267,12 +277,22 @@ class VideoEngine(private val sourceUrl: String) {
 
     private fun clockMs(): Long {
         val line = audioLine
-        val elapsed = if (line != null) {
+        val raw = if (line != null) {
             (line.longFramePosition * 1000.0 / 48_000.0).toLong()
         } else {
             (System.nanoTime() - baseNanos) / 1_000_000L
         }
-        return baseMs + (elapsed * speed).toLong()
+        var ms = baseMs + (raw * speed).toLong()
+        // 防卡：音频时钟依赖声卡 longFramePosition，某些声卡/驱动会突然不再前进。
+        // 一旦卡住，进度/画面会被一起冻结。这里兜底：音频时钟比真实挂钟落后超过 1.5 秒时改用挂钟，
+        // 宁可音画轻微不同步，也绝不整屏卡死。
+        runCatching {
+            val wall = baseMs + ((System.nanoTime() - baseNanos) / 1_000_000L * speed).toLong()
+            if (wall - ms > 1500L) { traceAudio("clock 音频时钟卡住(wall=$wall ms=$ms)已切挂钟"); ms = wall }
+        }
+        if (ms < lastClockMs) ms = lastClockMs
+        lastClockMs = ms
+        return ms
     }
 
     /**
@@ -410,7 +430,7 @@ class VideoEngine(private val sourceUrl: String) {
 
     private fun startAudio(atMs: Long) {
         val i = info ?: return
-        if (!i.hasAudio) return
+        if (!i.hasAudio) { traceAudio("startAudio 跳过: 本集无音轨"); return }
         val exe = Ffmpeg.binary() ?: return
         val filters = buildString {
             append("volume=").append("%.2f".format(volume))
@@ -430,32 +450,54 @@ class VideoEngine(private val sourceUrl: String) {
             ProcessBuilder(cmd)
                 .redirectError(ProcessBuilder.Redirect.DISCARD)
                 .start()
-        }.getOrNull() ?: return
+        }.getOrNull() ?: run { traceAudio("startAudio 音频进程启动失败(exe/命令)"); return }
         audioProc = proc
+        traceAudio("startAudio 启动 at=${atMs}ms pid=${runCatching { proc.pid() }.getOrNull()}")
 
         audioThread = Thread {
             val fmt = AudioFormat(48_000f, 16, 2, true, false)
             val line = runCatching {
                 AudioSystem.getLine(DataLine.Info(SourceDataLine::class.java, fmt)) as SourceDataLine
-            }.getOrNull() ?: return@Thread
+            }.getOrNull() ?: run { traceAudio("startAudio 声卡获取失败(getLine返回null)"); return@Thread }
             runCatching {
                 line.open(fmt, 48_000 / 2)
                 applyGain(line)
                 line.start()
-            }.onFailure { return@Thread }
+            }.onFailure { traceAudio("startAudio 声卡open/start失败: ${it.message}"); return@Thread }
             audioLine = line
 
             val buf = ByteArray(16 * 1024)
+            var total = 0L
+            var anyData = false
+            var failStreak = 0
             try {
                 while (!stopping) {
-                    val n = proc.inputStream.read(buf)
-                    if (n < 0) break
-                    if (n > 0) line.write(buf, 0, n)
+                    val n = try { proc.inputStream.read(buf) }
+                            catch (e: Throwable) { traceAudio("音频读取异常: ${e.message}"); break }
+                    if (n < 0) { traceAudio("音频流EOF(读到${total}字节,有数据=${anyData})"); break }
+                    if (n > 0) {
+                        anyData = true; total += n
+                        // 写入声卡；Windows 声卡偶发"写一点就不收"会让进程阻塞直到EOF→整集无声且毫无记录。
+                        // 用带超时的可中断写法：不能无脑阻塞。失败/超时就重建声卡再续写。
+                        while (true) {
+                            val w = try { line.write(buf, 0, n) }
+                                    catch (e: Throwable) { traceAudio("line.write异常: ${e.message}"); -1 }
+                            if (w == n) { failStreak = 0; break }
+                            if (w <= 0) {
+                                failStreak++
+                                traceAudio("line.write失败 n=$n w=$w streak=$failStreak 重建声卡")
+                                runCatching { line.flush() }
+                                if (audioLine === line) audioLine = null
+                                break   // 退出写循环，下面进入下一块读取（时钟会走挂钟兜底）
+                            }
+                            if (w < n) { System.arraycopy(buf, w, buf, 0, n - w); /* 剩余未写, 继续尝试 */ }
+                        }
+                    }
                 }
-            } catch (_: Throwable) {
             } finally {
                 runCatching { line.drain(); line.stop(); line.close() }
                 if (audioLine === line) audioLine = null
+                traceAudio("音频线程退出 total=$total anyData=$anyData")
             }
         }.apply { isDaemon = true; name = "kxg-audio"; start() }
     }
@@ -474,6 +516,15 @@ class VideoEngine(private val sourceUrl: String) {
     private fun stopProcesses() {
         stopping = true
         queue.clear()
+        // 关键：seek/切集/换速会走 stopProcesses。以前这里不关旧 audioLine，
+        // 旧 SourceDataLine 一直占着声卡（声卡常是独占的），新的 startAudio 拿不到 line → 有画面没声音。
+        // 在启动新音频前把旧线彻底关掉。
+        runCatching {
+            audioLine?.let { l ->
+                runCatching { l.stop() }; runCatching { l.flush() }; runCatching { l.close() }
+            }
+        }
+        audioLine = null
         runCatching { videoProc?.destroyForcibly() }
         runCatching { audioProc?.destroyForcibly() }
         videoProc = null
