@@ -770,27 +770,25 @@ fun DetailScreen(
                                     Text(label, color = Color(0xFFFF6B6D), fontSize = 13.sp, fontWeight = FontWeight.Medium)
                                 }
                             } else if (s.count <= 0) {
-                                // 未上线的季（count=0）：除了能点进详情，还直接给「预约/已预约」——
-                                // 之前把它从相关推荐剔到顶部胶囊时漏了预约入口，导致未上线季预约功能消失。
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    TvChip(label, selected = false) { onOpen(s.seriesId) }
-                                    Spacer(Modifier.width(6.dp))
-                                    ReserveButton(
-                                        reserved = reservedIds.contains(s.seriesId),
-                                    ) {
-                                        // 复用相关卡片预约开关（SeriesCard 用季的 seriesId 即可）
-                                        toggleReserveOnCard(
-                                            SeriesCard(
-                                                seriesId = s.seriesId,
-                                                title = s.title,
-                                                cover = s.cover,
-                                                episodeCount = s.count,
-                                                season = s.index.takeIf { it > 0 }?.toString(),
-                                                fromOther = s.fromOther,
-                                                upcoming = true,
-                                            )
+                                // 未上线的季（count=0）：做成一个整体 chip，文字直接体现预约状态，
+                                // 点击即切换预约。之前是把「胶囊+预约按钮」并排塞进 FlowRow，
+                                // 横向空间不够时按钮被挤没/显示不全。现在单 chip 自洽、不溢出。
+                                val reservedThis = reservedIds.contains(s.seriesId)
+                                TvChip(
+                                    label + (if (reservedThis) " · 已预约" else " · 预约"),
+                                    selected = reservedThis,
+                                ) {
+                                    toggleReserveOnCard(
+                                        SeriesCard(
+                                            seriesId = s.seriesId,
+                                            title = s.title,
+                                            cover = s.cover,
+                                            episodeCount = s.count,
+                                            season = s.index.takeIf { it > 0 }?.toString(),
+                                            fromOther = s.fromOther,
+                                            upcoming = true,
                                         )
-                                    }
+                                    )
                                 }
                             } else {
                                 // 已上线的其它季：可点击/可遥控器聚焦 → 进该季详情
@@ -802,17 +800,10 @@ fun DetailScreen(
             }
 
             // ---------- 三 tab：选集 N / 剧评 N / 相关推荐 N ----------
-            // 相关推荐 tab 的数字必须等于"真正会显示出来的卡片数"：本剧各季卡片已被剔到顶部
-            // 胶囊行，不再出现在相关推荐里，所以这里按过滤后的真实数量算（之前用原始数量，
-            // 导致《斩神于巅》第五季这种"相关6条全是本剧季"时显示 6 但内容空白）。
-            val visibleRelatedGroups = remember(relatedGroups, seasons) {
-                val seasonIds = seasons.map { it.seriesId }.toSet()
-                relatedGroups.mapNotNull { g ->
-                    val rest = g.items.filter { it.seriesId !in seasonIds }
-                    if (rest.isNotEmpty()) g.copy(items = rest) else null
-                }
-            }
-            val relatedCount = visibleRelatedGroups.sumOf { it.items.size }
+            // 和 PC 版完全一致：相关推荐直接用上游原始分组（「相关作品」「猜你喜欢」），
+            // 不剔除本剧各季——「相关作品」栏本就该显示本剧其它季（未上线的季自带预约按钮）。
+            // tab 数字按原始数量算（与内容一致，不再出现"数字有、内容空"）。
+            val relatedCount = relatedGroups.sumOf { it.items.size }
             // **PC 同款：外框容器 + 选中胶囊**（PC 的 TabsList 是 bg-muted 圆角
             // 容器，选中 trigger 更亮一档）。之前误判去掉了外框，特写对比确认
             // PC 确实有那一圈，已改回：外框 Panel、选中项 PanelHi。
@@ -865,8 +856,9 @@ fun DetailScreen(
                     },
                 )
                 else -> {
+                    // 与 PC 一致：直接渲染原始相关分组（相关作品含本剧各季+猜你喜欢）
                     RelatedBlock(
-                        groups = visibleRelatedGroups,
+                        groups = relatedGroups,
                         reservedIds = reservedIds,
                         onOpen = onOpen,
                         onReserve = { toggleReserveOnCard(it) },
