@@ -134,9 +134,17 @@ class VideoEngine(private val sourceUrl: String) {
                         val n = r.read(buf)
                         if (n < 0) break
                         synchronized(sb) { sb.append(buf, 0, n) }
-                        // 探测只需头部：拿到 Video 行和 Duration 就足够，别等整段
+                        // 探测需要 Duration + Video + Audio 三类信息。
+                        // 关键教训：以前只要 Duration+Video 就提前退出，导致 Audio 行还没读到就返回，
+                        // hasAudio 被误判成 false → startAudio 直接跳过 → 「有画面没声音」。
+                        // 现在必须等 Video 行之后再看到 Audio 行（或确认整段没有 Audio）才退出；
+                        // 若视频行已出但迟迟没音频行，最多再等一会儿由外层 5 秒超时兜底。
                         synchronized(sb) {
-                            if (sb.contains("Duration:") && sb.contains("Video: ")) return@use
+                            val hasDur = sb.contains("Duration:")
+                            val hasVideo = sb.contains("Video: ")
+                            val hasAudio = sb.contains("Audio: ")
+                            if (hasDur && hasVideo && hasAudio) return@use
+                            if (hasDur && sb.contains("Stream #") && sb.contains("Stream #0:1")) return@use
                         }
                     }
                 }
@@ -430,7 +438,10 @@ class VideoEngine(private val sourceUrl: String) {
 
     private fun startAudio(atMs: Long) {
         val i = info ?: return
-        if (!i.hasAudio) { traceAudio("startAudio 跳过: 本集无音轨"); return }
+        // 治本：不再因 hasAudio=false 直接跳过音频。probe 的 hasAudio 可能因探测输出不完整而误判，
+        // 一旦误判就整集无声。这里改为「总是尝试」：用 -map 0:a:0? 可选音轨映射，
+        // 真没音轨时 ffmpeg 会正常结束、不报错、也无输出，天然安全。
+        if (!i.hasAudio) traceAudio("startAudio: info.hasAudio=false, 仍尝试启动(防probe误判)")
         val exe = Ffmpeg.binary() ?: return
         val filters = buildString {
             append("volume=").append("%.2f".format(volume))
@@ -440,6 +451,7 @@ class VideoEngine(private val sourceUrl: String) {
             exe.absolutePath, "-hide_banner", "-loglevel", "error",
             "-ss", "%.3f".format(atMs / 1000.0),
             "-i", sourceUrl,
+            "-map", "0:a:0?",
             "-vn",
             "-af", filters,
             "-ac", "2", "-ar", "48000",
