@@ -115,7 +115,8 @@ object DetailCache {
                         Creator(
                             id = base.optString("user_id"),
                             name = name,
-                            avatar = base.optString("user_avatar"),
+                            avatar = listOf("user_avatar", "avatar", "avatar_url", "head_url", "image_url", "portrait")
+                                .firstNotNullOfOrNull { base.optString(it).takeIf { s -> s.isNotBlank() } }.orEmpty(),
                             role = role,
                         ),
                     )

@@ -572,6 +572,7 @@ fun DetailScreen(
                                         .clip(RoundedCornerShape(8.dp))
                                         .background(Panel)
                                         .clickable { onCreator(c.id) }
+                                        .onFocusChanged { if (it.isFocused) detailScrollTop() }
                                         .padding(horizontal = 8.dp, vertical = 5.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(7.dp),
@@ -581,7 +582,10 @@ fun DetailScreen(
                                             .size(28.dp)
                                             .clip(CircleShape)
                                             .background(AvatarPlaceholder),
+                                        contentAlignment = Alignment.Center,
                                     ) {
+                                        // 无头像时兜底显示名字首字，避免只剩空灰圆
+                                        Text(c.name.take(1), color = TextDim, fontSize = 13.sp)
                                         AsyncImage(
                                             model = c.avatar,
                                             contentDescription = c.name,
@@ -655,7 +659,7 @@ fun DetailScreen(
                                     fontWeight = FontWeight.Bold,
                                 )
                             }
-                            MetaChip(if (favorite) "★ 已收藏" else "☆ 收藏", active = favorite, activeColor = Star) {
+                            MetaChip(if (favorite) "★ 已收藏" else "☆ 收藏", active = favorite, activeColor = Star, onFocused = { detailScrollTop() }) {
                                 val next = !favorite
                                 favorite = next
                                 Store.toggleCard(Store.KEY_FAVORITE, cardOf(d))
@@ -699,7 +703,7 @@ fun DetailScreen(
                                 fontWeight = FontWeight.Bold,
                             )
                         }
-                        MetaChip(if (favorite) "★ 已收藏" else "☆ 收藏", active = favorite, activeColor = Star) {
+                        MetaChip(if (favorite) "★ 已收藏" else "☆ 收藏", active = favorite, activeColor = Star, onFocused = { detailScrollTop() }) {
                             val next = !favorite
                             favorite = next
                             Store.toggleCard(Store.KEY_FAVORITE, cardOf(d))
@@ -712,7 +716,7 @@ fun DetailScreen(
                                 }
                             }
                         }
-                        MetaChip(if (followed) "♥ 已追更" else "♡ 追更", active = followed, activeColor = Color(0xFFFF4D4F)) {
+                        MetaChip(if (followed) "♥ 已追更" else "♡ 追更", active = followed, activeColor = Color(0xFFFF4D4F), onFocused = { detailScrollTop() }) {
                             val next = !followed
                             followed = next
                             Store.toggleCard(Store.KEY_FOLLOW, cardOf(d))
@@ -914,6 +918,7 @@ private fun MetaChip(
     text: String,
     active: Boolean = false,
     activeColor: Color = Star,
+    onFocused: () -> Unit = {},
     onClick: () -> Unit,
 ) {
     // **PC 同款激活色**：收藏激活 = 黄（text-star #FF9500，星标实心）、
@@ -924,6 +929,7 @@ private fun MetaChip(
             .clip(RoundedCornerShape(8.dp))
             .background(if (active) activeColor.copy(alpha = 0.16f) else PanelHi)
             .clickable { onClick() }
+            .onFocusChanged { if (it.isFocused) onFocused() }
             .padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center,
     ) {
