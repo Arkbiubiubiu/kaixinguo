@@ -580,22 +580,6 @@ fun DetailScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(7.dp),
                                 ) {
-                                    Box(
-                                        Modifier
-                                            .size(28.dp)
-                                            .clip(CircleShape)
-                                            .background(AvatarPlaceholder),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        // 无头像时兜底显示名字首字，避免只剩空灰圆
-                                        Text(c.name.take(1), color = TextDim, fontSize = 13.sp)
-                                        AsyncImage(
-                                            model = Api.imgProxy(c.avatar),
-                                            contentDescription = c.name,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize(),
-                                        )
-                                    }
                                     Column {
                                         Text(
                                             c.name,
