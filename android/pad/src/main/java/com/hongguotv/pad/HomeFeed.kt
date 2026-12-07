@@ -349,9 +349,24 @@ fun HomeScreen(
             TvChip("换一批", selected = false) { refreshNonce++ }
         }
 
-        // hero：焦点跟随的详情展示卡（PC 端同款信息的 TV 形态）。
-        // 纯展示、不聚焦——遥控器焦点模型不变（焦点仍落在网格卡片上，
-        // 侧栏锁/返回链路原样），确认动作仍在卡片上（OK = 进详情）。
+        // hero：固定顶部、不随卡片滚动；自然高度完整显示（标题/评分/简介）
+        if (cards.isNotEmpty()) {
+            val heroPosFixed = cards.indexOfFirst { it.seriesId == heroCard?.seriesId }.coerceAtLeast(0)
+            HomeHero(
+                card = heroCard,
+                detail = heroDetail,
+                score = heroScore,
+                scoreCount = heroScoreCount,
+                position = heroPosFixed,
+                count = cards.size,
+                showArrows = !isTv,
+                onPrev = { stepHero(-1) },
+                onNext = { stepHero(1) },
+                onPlay = { c -> onPlay(c) },
+                modifier = Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 12.dp),
+            )
+        }
+
         when {
             loading && cards.isEmpty() -> StatusBox(loading = true, error = null)
             error != null && cards.isEmpty() -> StatusBox(loading = false, error = error, onRetry = { refreshNonce++ })
@@ -371,24 +386,6 @@ fun HomeScreen(
                     verticalArrangement = Arrangement.spacedBy(gap),
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    item(span = { GridItemSpan(maxLineSpan) }, key = "home_hero") {
-                        if (cards.isNotEmpty()) {
-                            val heroPos = cards.indexOfFirst { it.seriesId == heroCard?.seriesId }.coerceAtLeast(0)
-                            HomeHero(
-                                card = heroCard,
-                                detail = heroDetail,
-                                score = heroScore,
-                                scoreCount = heroScoreCount,
-                                position = heroPos,
-                                count = cards.size,
-                                showArrows = !isTv,
-                                onPrev = { stepHero(-1) },
-                                onNext = { stepHero(1) },
-                                onPlay = { c -> onPlay(c) },
-                                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-                            )
-                        }
-                    }
                     items(cards, key = { it.seriesId + it.title }) { card ->
                         // 焦点缩放（TV「出彩」升级）：聚焦卡片 180ms 放大到 1.05，
                         // 与 Theme.kt 的滑行白框配合。onFocusChanged 不依赖
