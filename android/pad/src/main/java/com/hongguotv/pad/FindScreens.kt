@@ -1,4 +1,4 @@
-﻿package com.hongguotv.pad
+package com.hongguotv.pad
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -510,6 +510,12 @@ fun FindScreen(
                                             }
                                             // 返回 moveFocus 的结果：真的移走了才消费按键，
                                             // 没移走就交回默认处理，别把事件吃掉让人按了没反应
+                                            // 非输入态下，左右键用于把焦点移出搜索框（以前只拦上下，
+                                            // 焦点落在搜索框后左右被单行输入框吃掉、看着像整个页面卡死）。
+                                            Key.DirectionLeft ->
+                                                if (isTv && !typing) focusManager.moveFocus(FocusDirection.Left) else false
+                                            Key.DirectionRight ->
+                                                if (isTv && !typing) focusManager.moveFocus(FocusDirection.Right) else false
                                             Key.DirectionUp -> focusManager.moveFocus(FocusDirection.Up)
                                             // 实测：从输入框往下做几何搜索找不到筛选 chip（moveFocus 返回 false）。
                                             // 所以按「先点名、再几何、最后往右」三级兜底：

@@ -250,18 +250,19 @@ fun App() {
      * 把焦点送进内容区第一个可聚焦控件（带重试：页面刚组合出来时控件可能还没上）。
      * 返回 true = 焦点确实落进内容区了。
      */
-    suspend fun focusIntoContent(screen: Screen): Boolean {
+    suspend fun focusIntoContent(screen: Screen, preferSearch: Boolean = true): Boolean {
         enteringContent = true
         try {
             repeat(20) {
-                if (screen is Screen.Find) {
-                    // 找剧页：点名进搜索框，并以 FindScreen 的回调确认**真落上了**。
+                if (screen is Screen.Find && preferSearch) {
+                    // 找剧页（首次进板块）：点名进搜索框，并以 FindScreen 的回调确认**真落上了**。
                     // requestFocus() 返回 Unit，静默无效也不报错，只判 isSuccess 会误判。
                     runCatching { findEntry.requestFocus() }
                     androidx.compose.runtime.withFrameNanos { }
                     if (findFocused) return true
                 } else if (runCatching { focusBridge.requestFocus() }.isSuccess) {
-                    // 其它页：借焦点跳板往右找第一个可聚焦控件
+                    // 其它页 / 从详情返回找剧页：借焦点跳板往右找第一个可聚焦控件
+                    // （返回找剧页时这里会落到当前可见的列表卡片，而不是顶部搜索框）
                     androidx.compose.runtime.withFrameNanos { }
                     if (focusBridgeManager.moveFocus(FocusDirection.Right) ||
                         focusBridgeManager.moveFocus(FocusDirection.Next)
@@ -300,7 +301,7 @@ fun App() {
         if (stack.size == 1 && railLockable) {
             androidx.compose.runtime.withFrameNanos { }
             if (railLocked) {
-                if (!focusIntoContent(current)) {
+                if (!focusIntoContent(current, preferSearch = false)) {
                     // 内容区一个可聚焦控件都没有（空页/加载失败）：解锁，别把人锁在门外
                     railLocked = false
                     runCatching { railEntry.requestFocus() }
