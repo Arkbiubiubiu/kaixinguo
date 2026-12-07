@@ -488,7 +488,7 @@ private fun HomeHero(
     Box(
         modifier
             .fillMaxWidth()
-            .height(300.dp)
+            .height(372.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(Bg),
     ) {
@@ -566,14 +566,14 @@ private fun HomeHero(
                 if (tags.isNotEmpty()) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         tags.forEach { tag ->
-                            Text(tag, color = TextDim, fontSize = 12.sp)
+                            Text(tag, color = TextDim, fontSize = 15.sp)
                         }
                     }
                 }
                 Text(
                     title,
                     color = TextMain,
-                    fontSize = 26.sp,
+                    fontSize = 32.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -592,7 +592,7 @@ private fun HomeHero(
                             Text(
                                 "继续看第 $resume 集",
                                 color = Color.White,
-                                fontSize = 14.sp,
+                                fontSize = 17.sp,
                                 fontWeight = FontWeight.Medium,
                             )
                         }
@@ -611,14 +611,14 @@ private fun HomeHero(
                             Text(
                                 score,
                                 color = Star,
-                                fontSize = 17.sp,
+                                fontSize = 22.sp,
                                 fontWeight = FontWeight.Bold,
                             )
                             if (scoreCount > 0) {
                                 Text(
                                     "${formatCount(scoreCount.toString())}人评分",
                                     color = TextDim,
-                                    fontSize = 11.sp,
+                                    fontSize = 15.sp,
                                 )
                             }
                         }
@@ -633,7 +633,7 @@ private fun HomeHero(
                             Text(
                                 "红果热度值${formatCountPrecise(hot)}",
                                 color = Warm,
-                                fontSize = 13.sp,
+                                fontSize = 16.sp,
                             )
                         }
                     }
@@ -641,21 +641,21 @@ private fun HomeHero(
                         Text(
                             "${formatCountPrecise(followed)}人追剧",
                             color = TextDim,
-                            fontSize = 13.sp,
+                            fontSize = 16.sp,
                         )
                     }
                     if (updateTag.isNotEmpty()) {
-                        Text(updateTag, color = TextDim, fontSize = 13.sp)
+                        Text(updateTag, color = TextDim, fontSize = 16.sp)
                     } else if (epCount > 0) {
-                        Text("全${epCount}集", color = TextDim, fontSize = 13.sp)
+                        Text("全${epCount}集", color = TextDim, fontSize = 16.sp)
                     }
                 }
                 if (intro.isNotEmpty()) {
                     Text(
                         intro,
                         color = TextDim,
-                        fontSize = 13.sp,
-                        lineHeight = 18.sp,
+                        fontSize = 20.sp,
+                        lineHeight = 30.sp,
                         maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
                     )
