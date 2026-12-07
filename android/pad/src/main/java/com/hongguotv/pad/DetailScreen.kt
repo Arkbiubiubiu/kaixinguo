@@ -114,7 +114,6 @@ fun DetailScreen(
         UiMemo.detailTabSeries = seriesId
         UiMemo.detailTab = tab
     }
-    var introExpanded by remember(seriesId) { mutableStateOf(false) }
     // 续播集数：初始取本地，进页后再用官方历史刷新一次（主号在手机上看过也能续上）
     var resumeIdx by remember(seriesId) { mutableStateOf(0) }
     var actionMsg by remember(seriesId) { mutableStateOf<String?>(null) }
@@ -457,7 +456,7 @@ fun DetailScreen(
                     Text(
                         d.title,
                         color = TextMain,
-                        fontSize = 24.sp,
+                        fontSize = 30.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -467,9 +466,9 @@ fun DetailScreen(
                     // 火焰图标 + 红果热度值X万 → X人追剧 → 全X集。
                     // 原来是一整串「9.2分 4万人评分 · 热度值6354万 · …」纯文字，
                     // PC 是分段带图标、数字用「万」单位的。
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         val scoreText = reviewScore.ifEmpty { d.score }
                         if (scoreText.isNotBlank() && scoreText != "0") {
@@ -480,14 +479,14 @@ fun DetailScreen(
                                 Text(
                                     scoreText,
                                     color = Star,
-                                    fontSize = 17.sp,
+                                    fontSize = 22.sp,
                                     fontWeight = FontWeight.Bold,
                                 )
                                 if (reviewScoreCount > 0) {
                                     Text(
                                         "${formatCount(reviewScoreCount.toString())}人评分",
                                         color = TextDim,
-                                        fontSize = 11.sp,
+                                        fontSize = 16.sp,
                                     )
                                 }
                             }
@@ -501,7 +500,7 @@ fun DetailScreen(
                                 Text(
                                     "红果热度值${formatCountPrecise(d.hotScore)}",
                                     color = Warm,
-                                    fontSize = 12.sp,
+                                    fontSize = 16.sp,
                                 )
                             }
                         }
@@ -509,20 +508,20 @@ fun DetailScreen(
                             Text(
                                 "${formatCountPrecise(d.followedCount)}人追剧",
                                 color = TextDim,
-                                fontSize = 12.sp,
+                                fontSize = 16.sp,
                             )
                         }
                         Text(
                             "全${if (d.episodeCount > 0) d.episodeCount else episodes.size}集",
                             color = TextDim,
-                            fontSize = 12.sp,
+                            fontSize = 16.sp,
                         )
                         // 播放次数（PC 同款 stats 行末位：「1129万次播放」）
                         if (d.playCount.isNotBlank()) {
                             Text(
                                 "${formatCountPrecise(d.playCount)}次播放",
                                 color = TextDim,
-                                fontSize = 12.sp,
+                                fontSize = 16.sp,
                             )
                         }
                     }
@@ -538,7 +537,7 @@ fun DetailScreen(
                             Text(
                                 "全${if (d.episodeCount > 0) d.episodeCount else episodes.size}集",
                                 color = TextMain,
-                                fontSize = 11.sp,
+                                fontSize = 15.sp,
                             )
                         }
                         d.tags.take(3).forEach { tag ->
@@ -548,7 +547,7 @@ fun DetailScreen(
                                     .background(PanelHi)
                                     .padding(horizontal = 8.dp, vertical = 3.dp),
                             ) {
-                                Text(tag, color = TextDim, fontSize = 11.sp)
+                                Text(tag, color = TextDim, fontSize = 15.sp)
                             }
                         }
                     }
@@ -558,19 +557,8 @@ fun DetailScreen(
                         Text(
                             d.intro,
                             color = TextDim,
-                            fontSize = 12.sp,
-                            lineHeight = 18.sp,
-                            maxLines = if (introExpanded) Int.MAX_VALUE else 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            if (introExpanded) "收起" else "展开",
-                            color = Red,
-                            fontSize = 11.sp,
-                            modifier = Modifier
-                                .onFocusChanged { if (it.isFocused) detailScrollTop() }
-                                .clickable { introExpanded = !introExpanded }
-                                .padding(top = 3.dp),
+                            fontSize = 21.sp,
+                            lineHeight = 32.sp,
                         )
                         Spacer(Modifier.height(10.dp))
                     }
@@ -605,13 +593,13 @@ fun DetailScreen(
                                         Text(
                                             c.name,
                                             color = TextMain,
-                                            fontSize = 11.sp,
+                                            fontSize = 15.sp,
                                             maxLines = 1,
                                         )
                                         Text(
                                             if (c.role.isNotBlank()) c.role else "出品方",
                                             color = TextDim,
-                                            fontSize = 11.sp,
+                                            fontSize = 15.sp,
                                             maxLines = 1,
                                         )
                                     }
@@ -663,7 +651,7 @@ fun DetailScreen(
                                 Text(
                                     if (reserved) "已预约 · 上线提醒" else "预约上线提醒",
                                     color = if (reserved) TextDim else Color.White,
-                                    fontSize = 14.sp,
+                                    fontSize = 17.sp,
                                     fontWeight = FontWeight.Bold,
                                 )
                             }
@@ -707,7 +695,7 @@ fun DetailScreen(
                             Text(
                                 if (resumeIndex > 1) "继续看第 $resumeIndex 集" else "从第 1 集开始",
                                 color = Color.White,
-                                fontSize = 14.sp,
+                                fontSize = 17.sp,
                                 fontWeight = FontWeight.Bold,
                             )
                         }
@@ -915,7 +903,7 @@ private fun TabTitle(text: String, selected: Boolean, onClick: () -> Unit) {
         Text(
             text,
             color = if (selected) TextMain else TextDim,
-            fontSize = if (selected) 15.sp else 14.sp,
+            fontSize = if (selected) 18.sp else 17.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
         )
     }
@@ -942,7 +930,7 @@ private fun MetaChip(
         Text(
             text,
             color = if (active) activeColor else TextMain,
-            fontSize = 13.sp,
+            fontSize = 16.sp,
             fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
         )
     }
