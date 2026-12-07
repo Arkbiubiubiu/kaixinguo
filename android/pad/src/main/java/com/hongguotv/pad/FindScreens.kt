@@ -629,29 +629,6 @@ fun FindScreen(
                             Text("已加载 ${cards.size} 部", color = TextDim, fontSize = 14.sp)
                         }
 
-                        // 搜索历史：换过几次关键词后点一下就搜，不用在电视上重打
-                        if (searchQuery == null && query.text.isEmpty() && Store.searchHistory.isNotEmpty()) {
-                            Row(
-                                Modifier.fillMaxWidth().padding(top = 8.dp).androidHorizontalScroll(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Text(
-                                    "最近搜索",
-                                    color = TextDim, fontSize = 12.sp,
-                                    modifier = Modifier.align(Alignment.CenterVertically),
-                                )
-                                Store.searchHistory.take(8).forEach { w ->
-                                    OutlinePill(w) {
-                                        query = TextFieldValue(w, TextRange(w.length))
-                                        Store.pushSearch(w)
-                                        searchQuery = w
-                                        FindMemo.searchQuery = w
-                                        FindMemo.query = w
-                                    }
-                                }
-                            }
-                        }
-
                         if (showFilter) {
                             if (rows.isEmpty()) {
                                 Box(Modifier.fillMaxWidth().height(50.dp), contentAlignment = Alignment.Center) {
