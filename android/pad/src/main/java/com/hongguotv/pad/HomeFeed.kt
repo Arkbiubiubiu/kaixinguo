@@ -363,7 +363,7 @@ fun HomeScreen(
                 onPrev = { stepHero(-1) },
                 onNext = { stepHero(1) },
                 onPlay = { c -> onPlay(c) },
-                modifier = Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 12.dp),
+                modifier = Modifier.fillMaxWidth().height(270.dp).padding(start = 24.dp, end = 24.dp, bottom = 12.dp),
             )
         }
 
@@ -516,7 +516,7 @@ private fun HomeHero(
         )
         Row(
             Modifier
-                .fillMaxWidth()
+                .fillMaxSize()
                 .padding(horizontal = 24.dp, vertical = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(24.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -526,8 +526,8 @@ private fun HomeHero(
                 // 底下垫一个转动的小圈，图到了自然盖住（AsyncImage 未完成时是透明的）。
                 Box(
                     Modifier
-                        .height(200.dp)
-                        .width(150.dp)
+                        .fillMaxHeight()
+                        .aspectRatio(3f / 4f)
                         .clip(RoundedCornerShape(12.dp))
                         .background(Panel),
                     contentAlignment = Alignment.Center,
@@ -546,8 +546,8 @@ private fun HomeHero(
                 // 不要留一块空板子让人以为卡死。
                 Box(
                     Modifier
-                        .height(200.dp)
-                        .width(150.dp)
+                        .fillMaxHeight()
+                        .aspectRatio(3f / 4f)
                         .clip(RoundedCornerShape(12.dp))
                         .background(Panel),
                     contentAlignment = Alignment.Center,
@@ -557,7 +557,8 @@ private fun HomeHero(
             }
             Column(
                 Modifier
-                    .weight(1f),
+                    .weight(1f)
+                    .fillMaxHeight(),
                 verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
             ) {
                 if (tags.isNotEmpty()) {
@@ -575,26 +576,6 @@ private fun HomeHero(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                // 「继续看第 N 集」：电视上少按好几下（历史里点也行，但路径太深）
-                card?.let { c ->
-                    val resume = Store.progress(c.seriesId)
-                    if (resume > 0) {
-                        Box(
-                            Modifier
-                                .clip(RoundedCornerShape(18.dp))
-                                .background(Red)
-                                .clickable { onPlay(c) }
-                                .padding(horizontal = 16.dp, vertical = 8.dp),
-                        ) {
-                            Text(
-                                "继续看第 $resume 集",
-                                color = Color.White,
-                                fontSize = 17.sp,
-                                fontWeight = FontWeight.Medium,
-                            )
-                        }
-                    }
-                }
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -653,6 +634,8 @@ private fun HomeHero(
                         color = Color(0xFFD0D0D4),
                         fontSize = 18.sp,
                         lineHeight = 26.sp,
+                        maxLines = 4,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
