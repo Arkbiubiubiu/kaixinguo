@@ -378,7 +378,7 @@ fun DetailScreen(
         // 原来 TV 详情是纯黑背景，与 PC 的「封面色彩弥漫页头」差异明显。
         if (d.cover.isNotEmpty()) {
             AsyncImage(
-                model = d.cover,
+                model = Api.imgProxy(d.cover),
                 contentDescription = null,
                 modifier = Modifier
                     .matchParentSize()
@@ -444,7 +444,7 @@ fun DetailScreen(
                         .background(CoverPlaceholder),
                 ) {
                     AsyncImage(
-                        model = d.cover,
+                        model = Api.imgProxy(d.cover),
                         contentDescription = d.title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
@@ -590,7 +590,7 @@ fun DetailScreen(
                                         // 无头像时兜底显示名字首字，避免只剩空灰圆
                                         Text(c.name.take(1), color = TextDim, fontSize = 13.sp)
                                         AsyncImage(
-                                            model = c.avatar,
+                                            model = Api.imgProxy(c.avatar),
                                             contentDescription = c.name,
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.fillMaxSize(),

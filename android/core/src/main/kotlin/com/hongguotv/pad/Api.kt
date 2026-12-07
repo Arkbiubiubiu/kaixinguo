@@ -890,6 +890,14 @@ object Api {
     }
 
     /** 拿详情；缓存没有就先拉一次。 */
+    /** heic 图片(安卓设备 heif 解码残缺)走服务器转码代理转 webp 再加载；非 heic 原样返回。 */
+    fun imgProxy(url: String): String {
+        if (url.isBlank() || !url.contains(".heic", ignoreCase = true)) return url
+        val b = java.util.Base64.getUrlEncoder().withoutPadding()
+            .encodeToString(url.toByteArray(Charsets.UTF_8))
+        return "https://dl.fabao.xin:44468/api/img?u=$b"
+    }
+
     fun ensureDetail(seriesId: String): SeriesDetail? {
         DetailCache.get(seriesId)?.let { return it }
         fetchSeriesData(seriesId)
