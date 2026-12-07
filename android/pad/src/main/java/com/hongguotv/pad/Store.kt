@@ -245,6 +245,44 @@ object Store : AccountState {
             .putString("feed_seen_ids", v.takeLast(300).joinToString(SEP))
             .apply()
 
+    // ---------------- 刷剧屏蔽（只作用于刷剧，不影响搜索/榜单） ----------------
+
+    /** 被"不再看这部剧"的 seriesId + 剧名。只在本机存，不上传服务器。只在刷剧里隐藏，不影响搜索/榜单。 */
+    var feedBlockedEntries: List<Pair<String, String>>
+        get() = p().getString("feed_blocked", "").orEmpty()
+            .split(SEP).filter { it.isNotBlank() }.map {
+                val parts = it.split("\u0002", limit = 2)
+                parts[0] to (parts.getOrNull(1) ?: "")
+            }
+        set(v) = p().edit()
+            .putString(
+                "feed_blocked",
+                v.distinctBy { it.first }.joinToString(SEP) { it.first + "\u0002" + it.second },
+            )
+            .apply()
+
+    /** 这部剧是否在刷剧黑名单里。 */
+    fun isFeedBlocked(seriesId: String): Boolean =
+        seriesId.isNotBlank() && feedBlockedEntries.any { it.first == seriesId }
+
+    /** 屏蔽一部剧（刷剧里不再出现）；幂等。 */
+    fun blockFeedSeries(seriesId: String, title: String = "") {
+        if (seriesId.isBlank()) return
+        val cur = feedBlockedEntries
+        if (cur.none { it.first == seriesId }) feedBlockedEntries = cur + (seriesId to title)
+    }
+
+    /** 解除屏蔽一部剧。 */
+    fun unblockFeedSeries(seriesId: String) {
+        if (seriesId.isBlank()) return
+        feedBlockedEntries = feedBlockedEntries.filter { it.first != seriesId }
+    }
+
+    /** 清空全部刷剧屏蔽。 */
+    fun clearFeedBlocked() {
+        feedBlockedEntries = emptyList()
+    }
+
     // ---------------- 连播预取 ----------------
 
     /** 连播时向后预取几集（默认 5；0/负=不预取）。对齐 PC「预取集数」口径。 */

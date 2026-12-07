@@ -32,6 +32,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -147,19 +148,21 @@ fun FeedScreen(
     var moreLoading by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
-    // TV：进刷剧先弹「分类选择」（方向键已被换剧/进详情占用，没有别的切换入口）。
-    // 从详情/播放返回同一次会话不弹（保留现场）。
-    var tvShowPicker by remember { mutableStateOf(false) }
+    // TV：进刷剧先弹「刷剧菜单」（分类选择）；播放中按返回键可再次呼出同一菜单
+    // （换分类 / 不再看当前这部剧 / 退出刷剧）。方向键已被换剧/进详情占用，返回键作总入口最顺手。
+    // 触屏端 picked 默认 true（不弹），顶上有常驻分类可点。
+    var feedMenu by remember { mutableStateOf(false) }
+    var picked by remember { mutableStateOf(!isTv) }
     LaunchedEffect(Unit) {
         if (isTv) {
             val returning = UiMemo.feedReturnKeep && UiMemo.feedCards.isNotEmpty()
-            if (!returning) tvShowPicker = true
+            if (returning) picked = true else feedMenu = true
         }
     }
 
-    LaunchedEffect(tab, reload, tvShowPicker) {
+    LaunchedEffect(tab, reload, picked) {
         // TV 还没选分类前不加载，等用户选完再拉，避免先播默认漫剧再跳。
-        if (isTv && tvShowPicker) return@LaunchedEffect
+        if (!picked) return@LaunchedEffect
         // 从详情/播放返回同一次刷剧会话：保留当前剧与位置（只此一种例外）。
         val returning = UiMemo.feedReturnKeep &&
             cards.isNotEmpty() && tab == UiMemo.feedTab
@@ -181,7 +184,7 @@ fun FeedScreen(
         val res = withContext(Dispatchers.IO) {
             runCatching { Api.feedOffsetPage(type, "", 0, emptyList()) }.getOrNull()
         }
-        val firstCards = res?.cards ?: emptyList()
+        val firstCards = (res?.cards ?: emptyList()).filter { !Store.isFeedBlocked(it.seriesId) }
         if (firstCards.isNotEmpty()) {
             cards = firstCards
             page = res
@@ -204,7 +207,7 @@ fun FeedScreen(
     LaunchedEffect(tab, reload) {
         while (true) {
             kotlinx.coroutines.delay(700)
-            if (isTv && tvShowPicker) continue
+            if (!picked) continue
             if (loading) continue
             if (cards.isEmpty() || moreLoading) continue
             if (page?.hasMore == false) continue
@@ -219,7 +222,7 @@ fun FeedScreen(
             }
             if (more != null) {
                 val known = cards.map { it.seriesId }.toSet()
-                val add = more.cards.filter { it.seriesId !in known }
+                val add = more.cards.filter { it.seriesId !in known && !Store.isFeedBlocked(it.seriesId) }
                 if (add.isNotEmpty()) {
                     cards = cards + add
                     withContext(Dispatchers.IO) { runCatching { FeedCache.save("feed_${type}", cards) } }
@@ -255,7 +258,7 @@ fun FeedScreen(
                 }
                 if (more != null) {
                     val known = cards.map { it.seriesId }.toSet()
-                    val add = more.cards.filter { it.seriesId !in known }
+                    val add = more.cards.filter { it.seriesId !in known && !Store.isFeedBlocked(it.seriesId) }
                     if (add.isNotEmpty()) cards = cards + add
                     page = more
                 }
@@ -267,7 +270,8 @@ fun FeedScreen(
         cursor = next
     }
 
-    BackHandler { UiMemo.feedReturnKeep = false; onExit() }
+    // 返回键：菜单已开就关菜单；否则呼出菜单（退出刷剧改走菜单里的「退出」项）。
+    BackHandler { feedMenu = !feedMenu }
 
     val current = cards.getOrNull(cursor)
     Box(Modifier.fillMaxSize().background(Color.Black)) {
@@ -307,7 +311,7 @@ fun FeedScreen(
                 PlayerScreen(
                     seriesId = current.seriesId,
                     startIndex = 1,
-                    onBack = { UiMemo.feedReturnKeep = false; onExit() },
+                    onBack = { feedMenu = true },
                     // 刷剧模式不切集（↑↓ 已被换剧占用）；连播仍由播放器内部接管
                     onSwitch = { _, _ -> },
                     onDetail = { UiMemo.feedReturnKeep = true; onOpenDetail(current.seriesId) },
@@ -368,23 +372,52 @@ fun FeedScreen(
             }
         }
 
-        // TV：进刷剧先弹分类选择（遥控器 ←→ 选、确定进、返回退出）
-        if (isTv && tvShowPicker) {
+        // TV 刷剧菜单：进刷剧先弹；播放中按返回键随时呼出。
+        // 含：换分类 / 不再看当前这部剧（屏蔽）/ 退出刷剧。
+        if (isTv && feedMenu) {
             Box(
-                Modifier.fillMaxSize().background(Color(0xF0121216)),
+                Modifier.fillMaxSize().background(Color(0xF0121216))
+                    .onPreviewKeyEvent { e ->
+                        if (e.type == KeyEventType.KeyDown && e.key == Key.Back) {
+                            feedMenu = false; true
+                        } else false
+                    },
                 contentAlignment = Alignment.Center,
             ) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(22.dp),
                 ) {
-                    Text("刷剧 · 选择分类", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                    Text("刷剧", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                    // 换分类（36=漫剧 39=真人剧 16=推荐；与 feedTypes 顺序一致）
                     Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                        FeedPickButton("漫剧", true) { tvShowPicker = false; UiMemo.feedReturnKeep = false; tab = 0 }
-                        FeedPickButton("真人剧", false) { tvShowPicker = false; UiMemo.feedReturnKeep = false; tab = 1 }
-                        FeedPickButton("推荐", false) { tvShowPicker = false; UiMemo.feedReturnKeep = false; tab = 2 }
+                        listOf("漫剧", "真人剧", "推荐").forEachIndexed { i, label ->
+                            FeedPickButton(label, i == tab) {
+                                picked = true; UiMemo.feedReturnKeep = false; tab = i; feedMenu = false
+                            }
+                        }
                     }
-                    Text("遥控器：← → 选择 · 确定 进入 · 返回 退出", color = Color.White.copy(alpha = 0.55f), fontSize = 14.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                        if (current != null) {
+                            FeedPickButton("不再看这部剧", false) {
+                                val cur = current
+                                Store.blockFeedSeries(cur.seriesId, cur.title)
+                                val filtered = cards.filter { it.seriesId != cur.seriesId }
+                                cards = filtered
+                                cursor = cursor.coerceIn(0, maxOf(0, filtered.size - 1))
+                                feedMenu = false
+                            }
+                        }
+                        if (Store.feedBlockedEntries.isNotEmpty()) {
+                            FeedPickButton("清除屏蔽(${Store.feedBlockedEntries.size})", false) {
+                                Store.clearFeedBlocked(); feedMenu = false
+                            }
+                        }
+                        FeedPickButton("退出刷剧", false) {
+                            UiMemo.feedReturnKeep = false; onExit()
+                        }
+                    }
+                    Text("遥控器：← → 选择 · 确定 进入 · 返回 关闭", color = Color.White.copy(alpha = 0.55f), fontSize = 14.sp)
                 }
             }
         }

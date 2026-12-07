@@ -582,7 +582,9 @@ def cmd_android(a):
             write_version_android(version, code)
     props = load_props(a.env)
     props.setdefault("pairBase", PAIR_BASE_DEFAULT)
-    missing = [p for p, _ in PROP_KEYS if p in ("playToken", "playBases", "updateBases", "signUrl", "historyBase", "pairBase") and not props.get(p)]
+    # signUrl 不在必填清单里：开心果只走公网、用内置本地签名，SIGN_URL 应为空（不要局域网地址）。
+    props.pop("signUrl", None)
+    missing = [p for p, _ in PROP_KEYS if p in ("playToken", "playBases", "updateBases", "historyBase", "pairBase") and not props.get(p)]
     if missing:
         die("缺少私参 %s；请在 %s 里配置（参考文件头注释）" % (",".join(missing), a.env))
     if getattr(a, "no_sign_url", False):
@@ -621,7 +623,9 @@ def cmd_pc(a):
             write_version_pc(version)
     props = load_props(a.env)
     props.setdefault("pairBase", PAIR_BASE_DEFAULT)
-    missing = [p for p, _ in PROP_KEYS if p in ("playToken", "playBases", "updateBases", "signUrl", "historyBase", "pairBase") and not props.get(p)]
+    # signUrl 不在必填清单里：开心果只走公网、用内置本地签名，SIGN_URL 应为空（不要局域网地址）。
+    props.pop("signUrl", None)
+    missing = [p for p, _ in PROP_KEYS if p in ("playToken", "playBases", "updateBases", "historyBase", "pairBase") and not props.get(p)]
     if missing:
         die("缺少私参 %s；请在 %s 里配置（参考文件头注释）" % (",".join(missing), a.env))
     if getattr(a, "no_sign_url", False):

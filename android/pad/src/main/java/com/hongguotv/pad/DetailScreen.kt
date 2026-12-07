@@ -75,7 +75,13 @@ fun DetailScreen(
     onBack: () -> Unit,
     onPlay: (String, Int, Long) -> Unit,
     onCreator: (String) -> Unit,
+    /** 相关推荐 → 另一部剧：正常压栈（不同剧，返回要逐级退）。 */
     onOpen: (String) -> Unit = {},
+    /**
+     * 本剧「其它季」切换：同一个详情页在翻季，复用当前这层栈（替换 seriesId），
+     * 不再层层压栈。否则从第 1 季点到第 10 季，返回要按 10 次才能回到来源页。
+     */
+    onOpenSeason: (String) -> Unit = onOpen,
 ) {
     // 全部按 seriesId 记住：详情页「相关推荐 → 另一部剧」是同一个 when 分支、
     // 同一个调用点，Compose 会复用组合槽。不加 key 的话收藏/预约/追更/当前 tab/
@@ -791,8 +797,8 @@ fun DetailScreen(
                                     )
                                 }
                             } else {
-                                // 已上线的其它季：可点击/可遥控器聚焦 → 进该季详情
-                                TvChip(label, selected = false) { onOpen(s.seriesId) }
+                                // 已上线的其它季：可点击/可遥控器聚焦 → 换季（复用当前详情层，不堆栈）
+                                TvChip(label, selected = false) { onOpenSeason(s.seriesId) }
                             }
                         }
                     }

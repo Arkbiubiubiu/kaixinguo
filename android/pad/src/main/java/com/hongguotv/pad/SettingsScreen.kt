@@ -304,6 +304,49 @@ fun SettingsScreen() {
                 }
             }
             item {
+                // 刷剧屏蔽管理：列出被"不再看这部剧"屏蔽的剧，可逐部恢复/全部恢复
+                var blocked by remember { mutableStateOf(Store.feedBlockedEntries) }
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(Panel, RoundedCornerShape(12.dp))
+                        .padding(16.dp),
+                ) {
+                    Column {
+                        Text("刷剧屏蔽", color = TextMain, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            if (blocked.isEmpty()) "没有屏蔽任何剧"
+                            else "已屏蔽 ${blocked.size} 部（只在刷剧里隐藏，搜索/榜单照常能搜到）",
+                            color = TextDim, fontSize = 13.sp,
+                        )
+                        if (blocked.isNotEmpty()) {
+                            Spacer(Modifier.height(10.dp))
+                            blocked.forEach { (sid, title) ->
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        title.ifBlank { sid },
+                                        color = TextMain, fontSize = 14.sp,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    TvChip("恢复", selected = false) {
+                                        Store.unblockFeedSeries(sid)
+                                        blocked = Store.feedBlockedEntries
+                                    }
+                                }
+                                Spacer(Modifier.height(6.dp))
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            TvChip("全部恢复", selected = false) {
+                                Store.clearFeedBlocked()
+                                blocked = Store.feedBlockedEntries
+                            }
+                        }
+                    }
+                }
+            }
+            item {
                 // 原版同款：找剧筛选服务（代签）卡
                 var signUrl by remember { mutableStateOf(Store.signUrl) }
                 var signState by remember { mutableStateOf<String?>(null) }

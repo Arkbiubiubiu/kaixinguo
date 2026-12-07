@@ -1,4 +1,4 @@
-﻿# 寮€蹇冩灉锛堝師銆岀孩鏋滅煭鍓?/ 绾㈡灉婕墽銆嶏級椤圭洰鎬昏 README
+# 寮€蹇冩灉锛堝師銆岀孩鏋滅煭鍓?/ 绾㈡灉婕墽銆嶏級椤圭洰鎬昏 README
 
 > 鏇存柊鏃堕棿锛?026-11-01銆傛湰鏂囧啓缁欏悗缁帴鎵嬬殑 AI 鎴栧伐绋嬪笀锛岃鐩?Windows 鏈満銆?> 鏈嶅姟鍣?192.168.1.54 涓婄殑鍏ㄩ儴缁勪欢銆佹瀯寤哄彂鐗堟祦绋嬨€佹祴璇曟柟娉曚笌宸茬煡鍧戙€?
 ---
@@ -13,7 +13,7 @@
 - **applicationId 鍜岀鍚嶈瘉涔︿笉鑳芥崲**锛氭崲浜嗕細鏂帀鐢ㄦ埛鐨勬洿鏂伴€氶亾鍜岀櫥褰曟€併€?  TV release 绛惧悕璇佷功 SHA256 = `7ff39ef970636015767b295cae8c027fc9108bf9be5c49542d90f33a9fd6aeb4`锛坉ebug keystore锛夈€?- 瀹㈡埛绔瑷€锛欿otlin + Jetpack Compose + Media3锛圗xoPlayer锛夈€俆V 绔湁瀹屾暣鐨勯仴鎺у櫒鐒︾偣浣撶郴銆?- 鍙︽湁 Windows 鐗堬細`/opt/hongguo-win`锛圱auri + Rust + React锛夛紝鏈枃浠?Android 绔负涓汇€?
 ## 2. 纭€ц鍒欙紙鐢ㄦ埛鏄庣‘瑕佹眰锛屽繀椤婚伒瀹堬級
 
-1. **涓嶅噯鎿嶄綔鐪熸満**锛氬皬绫崇數瑙嗭紙MiTV-ASTP0锛夊拰灏忕背骞虫澘涓€寰嬩笉瑕?adb 瀹夎/鐐规寜/鎴浘銆?2. **鍙兘娴嬫ā鎷熷櫒**锛歀DPlayer锛坄D:\LDPlayer14`锛夛紝璁惧鍙?`emulator-5554`銆?3. 浜や粯鐗╋細APK 鏀?`D:\寮€蹇冩灉\{tv,pad}\` 骞舵洿鏂版洿鏂伴€氶亾锛涚湡鏈虹敱鐢ㄦ埛鑷繁瑁呫€?4. **APK 涓嶆斁妗岄潰**锛?026-10-30 璧凤級銆?5. **涓嶄富鍔ㄥ彂鐗?*锛氭敼瀹?bug 鍙仛缂栬瘧鍜屾湰鍦伴獙璇侊紝绛夌敤鎴疯"鍙戠増"鍐嶇敤 release.sh 鍙戙€?6. 鏈嶅姟鍣ㄤ笂鏀?Python 蹇呴』**鏈湴 Write + scp**锛岃繙绔?shell 鐨?heredoc/printf 浼氬悆杞箟銆?
+1. **涓嶅噯鎿嶄綔鐪熸満**锛氬皬绫崇數瑙嗭紙MiTV-ASTP0锛夊拰灏忕背骞虫澘涓€寰嬩笉瑕?adb 瀹夎/鐐规寜/鎴浘銆?2. **鍙兘娴嬫ā鎷熷櫒**锛歀DPlayer锛坄D:\LDPlayer14`锛夛紝璁惧鍙?`emulator-5554`銆?3. 浜や粯鐗╋細APK 鏀?`D:\寮€蹇冩灉\{tv,pad}\` 骞舵洿鏂版洿鏂伴€氶亾锛涚湡鏈虹敱鐢ㄦ埛鑷繁瑁呫€?4. **APK 涓嶆斁妗岄潰**锛?026-10-30 璧凤級銆?5. **涓嶄富鍔ㄥ彂鐗?*锛氭敼瀹?bug 鍙仛缂栬瘧鍜屾湰鍦伴獙璇侊紝绛夌敤鎴疯"鍙戠増"鍐嶇敤 release.py 鍙戙€?6. 鏈嶅姟鍣ㄤ笂鏀?Python 蹇呴』**鏈湴 Write + scp**锛岃繙绔?shell 鐨?heredoc/printf 浼氬悆杞箟銆?
 ## 3. 鏈嶅姟鍣?192.168.1.54锛圖ebian锛? 鏍?/ 7.3G 鍐呭瓨锛?
 ### 3.1 鎬庝箞杩?
 ```bash
@@ -27,7 +27,7 @@ ssh root@192.168.1.54          # 鏈満宸查厤濂藉厤瀵?key锛岀洿鎺�
 | 璺緞 | 鍐呭 |
 |---|---|
 | `/opt/hongguo-redo` | **Android 瀹㈡埛绔簮鐮?*锛圙radle 鍗曟ā鍧?`:pad`锛宲ad/tv 涓や釜 flavor锛?|
-| `/opt/hongguo-redo/release.sh` | **鍙戠増涓€鏉￠緳鑴氭湰**锛堣 搂5锛?|
+| `tools/release.py (在本机 D:\kaixinguo-pc 运行)` | **鍙戠増涓€鏉￠緳鑴氭湰**锛堣 搂5锛?|
 | `/opt/hgtv-update/serve.py` | **鏇存柊閫氶亾 + API 鏈嶅姟**锛岀洃鍚?`0.0.0.0:8080`锛坰ystemd 鎷夎捣锛?|
 | `/opt/hgtv-update/relay.py` | **浠ｇ涓户**锛氬鎴风 鈫?涓户 鈫?涓婃父鎺ュ彛锛堝甫纾佺洏缂撳瓨锛?|
 | `/opt/hgtv-update/playinfo.py` | 鍙栨祦鍏ュ彛锛?*鐜板湪鍙槸杞彂澹?*锛氳浆缁?9110 鐨?streamsrv锛涙棫鐨勫浐瀹氳韩浠界洿杩炰唬鐮佸凡鍋滅敤锛堢暀鐫€绛変笂娓告斁寮€锛?|
@@ -83,9 +83,9 @@ cd /opt/hongguo-redo
 ### 5.2 鍙戠増锛堟帹鑽愶細涓€鏉″懡浠わ級
 
 ```bash
-/opt/hongguo-redo/release.sh "2.2.31锛?路 鍙樻洿涓€
+tools/release.py (在本机 D:\kaixinguo-pc 运行) "2.2.31锛?路 鍙樻洿涓€
 路 鍙樻洿浜?
-# 宸叉墜鍔ㄦ敼杩?build.gradle.kts 鐨勭増鏈彿鏃讹細release.sh --resume "璇存槑"
+# 宸叉墜鍔ㄦ敼杩?build.gradle.kts 鐨勭増鏈彿鏃讹細release.py --resume "璇存槑"
 ```
 
 鑴氭湰鍋氱殑浜嬶細鐗堟湰鍙疯嚜澧烇紙versionCode+1銆乿ersionName 鏈綅+1锛夆啋 鏋勫缓涓ょ 鈫?zipalign+绛惧悕 鈫?閮ㄧ讲鍒?`/srv/hgtv-update/`锛坄app-tv-release.apk` + `hongguo-pad-<鐗堟湰>.apk`锛夆啋 鐢熸垚涓や釜娓呭崟锛堝惈 size/sha256/notes锛夈€?鈿狅笍 鑴氭湰寮€浜?`set -euo pipefail`锛?*绂佹鍐欍€屽懡浠?| head銆嶅紡绠￠亾**锛坔ead 鎻愬墠閫€鍑鸿Е鍙?SIGPIPE 浼氶潤榛樻潃鑴氭湰锛夛紝

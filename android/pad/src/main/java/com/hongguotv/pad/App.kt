@@ -608,6 +608,9 @@ fun App() {
                     },
                     onCreator = { push(Screen.Creator(it)) },
                     onOpen = { push(Screen.Detail(it)) },
+                    // 本剧换季：替换当前这层详情，不再压栈。否则从第1季点到第10季，
+                    // 栈里堆 10 层详情页，返回要按 10 次才回到来源页（排行榜/列表）。
+                    onOpenSeason = { sid -> stack[stack.lastIndex] = Screen.Detail(sid) },
                 )
                 is Screen.Creator -> CreatorScreen(
                     userId = current.userId,
