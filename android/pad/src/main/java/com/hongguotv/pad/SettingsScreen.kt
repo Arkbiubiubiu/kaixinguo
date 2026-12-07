@@ -86,22 +86,26 @@ import org.json.JSONObject
 internal fun OfficialSiteColumn() {
     val uri = LocalUriHandler.current
     val url = "https://kxg.fabao.xin/"
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text("官方网站", color = TextMain, fontSize = 13.sp)
-        Spacer(Modifier.height(8.dp))
+    // 左右布局：左二维码（放大），右侧官方网址名 + 扫码打开
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
         Image(
             painter = painterResource(R.drawable.official_qr),
             contentDescription = "官网二维码",
             modifier = Modifier
-                .size(104.dp)
-                .clip(RoundedCornerShape(8.dp))
+                .size(152.dp)
+                .clip(RoundedCornerShape(10.dp))
                 .background(Color.White)
-                .padding(5.dp)
+                .padding(6.dp)
                 .clickable { runCatching { uri.openUri(url) } },
         )
-        Spacer(Modifier.height(8.dp))
-        Text("kxg.fabao.xin", color = TextDim, fontSize = 12.sp)
-        Text("扫码打开", color = TextDim, fontSize = 11.sp)
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("官方网站", color = TextMain, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Text("kxg.fabao.xin", color = TextMain, fontSize = 14.sp)
+            Text("扫码打开", color = TextDim, fontSize = 13.sp)
+        }
     }
 }
 
@@ -175,11 +179,6 @@ fun SettingsScreen() {
                 info?.let { UpdateDialog(it) { info = null } }
             }
             item {
-                // 这几项存在 SharedPreferences 里，是普通属性不是 Compose State：
-                // 只写 Store.xxx 不会触发重组，界面毫无变化（就是「点了没反应」）。
-                // 本地 state 承接一下，点完立刻刷新；写盘照旧。
-                var autoNextOn by remember { mutableStateOf(Store.autoNext) }
-                var deleteAfterOn by remember { mutableStateOf(Store.deleteAfterFinish) }
                 var defSpeed by remember { mutableStateOf(Store.speed) }
                 Box(
                     Modifier
@@ -190,71 +189,6 @@ fun SettingsScreen() {
                     Column {
                         Text("播放", color = TextMain, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(12.dp))
-                        // 整行都能点/能被遥控器选中。原来只有右边那个 46×26 的小开关带
-                        // clickable，遥控器按上/下做的是几何搜索，会直接越过它落到下面的
-                        // 「1080P」上（那一列在左边，比贴在最右边的小开关近得多），
-                        // 结果电视上根本关不掉自动连播。
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable {
-                                    autoNextOn = !autoNextOn
-                                    Store.autoNext = autoNextOn
-                                },
-                        ) {
-                            Text("播完自动下一集", color = TextMain, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                            Box(
-                                Modifier
-                                    .width(46.dp)
-                                    .height(26.dp)
-                                    .clip(RoundedCornerShape(13.dp))
-                                    .background(if (autoNextOn) Red else Color(0x33FFFFFF)),
-                                contentAlignment = Alignment.CenterEnd,
-                            ) {
-                                Box(
-                                    Modifier
-                                        .padding(horizontal = 3.dp)
-                                        .size(20.dp)
-                                        .clip(androidx.compose.foundation.shape.CircleShape)
-                                        .background(Color.White),
-                                )
-                            }
-                        }
-                        Text("播放完当前集自动接着播下一集", color = TextDim, fontSize = 12.sp)
-                        Spacer(Modifier.height(14.dp))
-                        // 看完自动删除记录（与 PC 同名同义）：最后一集播完把这部剧从观看记录里移除
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable {
-                                    deleteAfterOn = !deleteAfterOn
-                                    Store.deleteAfterFinish = deleteAfterOn
-                                },
-                        ) {
-                            Text("看完自动删除记录", color = TextMain, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                            Box(
-                                Modifier
-                                    .width(46.dp)
-                                    .height(26.dp)
-                                    .clip(RoundedCornerShape(13.dp))
-                                    .background(if (deleteAfterOn) Red else Color(0x33FFFFFF)),
-                                contentAlignment = Alignment.CenterEnd,
-                            ) {
-                                Box(
-                                    Modifier
-                                        .padding(horizontal = 3.dp)
-                                        .size(20.dp)
-                                        .clip(androidx.compose.foundation.shape.CircleShape)
-                                        .background(Color.White),
-                                )
-                            }
-                        }
-                        Text("最后一集播完，把这部剧从观看记录里移除", color = TextDim, fontSize = 12.sp)
-                        Spacer(Modifier.height(14.dp))
                         Text("默认倍速", color = TextMain, fontSize = 14.sp)
                         Spacer(Modifier.height(8.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -342,63 +276,6 @@ fun SettingsScreen() {
                                 Store.clearFeedBlocked()
                                 blocked = Store.feedBlockedEntries
                             }
-                        }
-                    }
-                }
-            }
-            item {
-                // 原版同款：找剧筛选服务（代签）卡
-                var signUrl by remember { mutableStateOf(Store.signUrl) }
-                var signState by remember { mutableStateOf<String?>(null) }
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .background(Panel, RoundedCornerShape(12.dp))
-                        .padding(16.dp),
-                ) {
-                    Column {
-                        Text("找剧筛选服务（代签）", color = TextMain, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            "找剧筛选和设备配对走这个服务；同一局域网填服务器内网地址即可",
-                            color = TextDim, fontSize = 12.sp,
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            BasicTextField(
-                                value = signUrl,
-                                onValueChange = { signUrl = it },
-                                textStyle = TextStyle(color = TextMain, fontSize = 15.sp),
-                                cursorBrush = SolidColor(Red),
-                                singleLine = true,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(44.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(PanelHi)
-                                    .padding(horizontal = 14.dp),
-                                decorationBox = { inner ->
-                                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) {
-                                        inner()
-                                    }
-                                },
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            TvChip("测试连接", selected = false) {
-                                Store.signUrl = signUrl
-                                signState = "正在测试…"
-                                // 原来 runBlocking 把主线程卡住 12~25 秒（遥控器完全无响应，可能 ANR）
-                                testScope.launch {
-                                    val ok = withContext(Dispatchers.IO) {
-                                        runCatching { Api.testSignService(signUrl) }.getOrDefault(false)
-                                    }
-                                    signState = if (ok) "连接正常" else "连不上，检查地址"
-                                }
-                            }
-                        }
-                        signState?.let {
-                            Spacer(Modifier.height(8.dp))
-                            Text(it, color = if (it == "连接正常") Success else TextDim, fontSize = 12.sp)
                         }
                     }
                 }
