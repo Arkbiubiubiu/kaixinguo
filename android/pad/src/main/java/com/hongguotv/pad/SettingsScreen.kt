@@ -281,29 +281,6 @@ fun SettingsScreen() {
                 }
             }
             item {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .background(Panel, RoundedCornerShape(12.dp))
-                        .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("清除图片与列表缓存", color = TextMain, fontSize = 15.sp)
-                        Text("封面图、首页/详情缓存；观看记录和登录不受影响", color = TextDim, fontSize = 12.sp)
-                    }
-                    TvChip("清除", selected = false) {
-                        FeedCache.clear()
-                        DetailCache.clear()
-                        runCatching {
-                            android.widget.Toast.makeText(
-                                Store.appContext, "已清理图片与列表缓存", android.widget.Toast.LENGTH_SHORT,
-                            ).show()
-                        }
-                    }
-                }
-            }
-            item {
                 Box(
                     Modifier
                         .fillMaxWidth()

@@ -184,6 +184,7 @@ fun FindScreen(
     var error by remember { mutableStateOf<String?>(null) }
     // 「重试」自增一次就重跑加载
     var retryTick by remember { mutableStateOf(0) }
+    var filtersExpanded by remember { mutableStateOf(false) }
     var session by remember { mutableStateOf(FindMemo.listSession) }
     var offset by remember { mutableStateOf(FindMemo.listOffset) }
     var hasMore by remember { mutableStateOf(FindMemo.listHasMore) }
@@ -635,20 +636,19 @@ fun FindScreen(
                                     LoadingSpinner(size = 24.dp, stroke = 2.5.dp)
                                 }
                             }
+                            // 默认收起：只显示「体裁」一行，点「筛选」再展开全部条件（首屏给卡片留空间）
+                            val activeCount = selected.count { it.first != "genre" && it.second.isNotEmpty() }
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                rows.forEachIndexed { idx, row ->
+                                val shownRows = if (filtersExpanded) rows else rows.take(1)
+                                shownRows.forEachIndexed { idx, row ->
                                     FilterGroup(
                                         label = row.name,
                                         items = listOf("全部") + row.items.map { it.label },
                                         ids = listOf("") + row.items.map { it.id },
                                         selectedId = selectedMap[row.key] ?: "",
-                                        // 第一行第一颗 chip 就是「搜索框按 ↓」的落点
                                         firstFocus = if (idx == 0) chipEntry else null,
                                         onPick = { id ->
                                             if (row.key == "genre") {
-                                                // 换体裁 = 整套主题/设定/背景都换了一套 id，
-                                                // 旧选择必须当场清掉，否则会先发一次非法组合，
-                                                // 界面闪一下「这个组合没有内容」。
                                                 selected.clear()
                                                 if (id.isNotEmpty()) selected.add(row.key to id)
                                             } else {
@@ -658,13 +658,21 @@ fun FindScreen(
                                         },
                                     )
                                 }
-                                // 与 PC 同款：有选择时在筛选区右下角出现「重置筛选」
-                                if (selected.isNotEmpty()) {
-                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        if (filtersExpanded) "收起筛选 ▲"
+                                        else ("筛选 ▾" + if (activeCount > 0) "（已选 $activeCount 项）" else ""),
+                                        color = if (filtersExpanded || activeCount > 0) Red else TextDim,
+                                        fontSize = 13.sp,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .clickable { filtersExpanded = !filtersExpanded }
+                                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                                    )
+                                    Spacer(Modifier.weight(1f))
+                                    if (selected.isNotEmpty()) {
                                         Text(
-                                            "重置筛选",
-                                            color = Red,
-                                            fontSize = 12.sp,
+                                            "重置筛选", color = Red, fontSize = 12.sp,
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(6.dp))
                                                 .clickable { selected.clear() }
@@ -673,7 +681,7 @@ fun FindScreen(
                                     }
                                 }
                             }
-                            Spacer(Modifier.height(12.dp))
+                            Spacer(Modifier.height(6.dp))
                         }
                     }
                 }

@@ -321,6 +321,9 @@ fun HomeScreen(
             }
     }
 
+    val cfg = androidx.compose.ui.platform.LocalConfiguration.current
+    // hero 高度按屏幕高度自适应：矮屏(如 540dp)不占满，保证下面能完整显示一行卡片
+    val heroH = (cfg.screenHeightDp * 0.44f).coerceIn(210f, 420f).dp
     Column(Modifier.fillMaxSize()) {
         // 顶栏：**与 PC 完全同款**的胶囊 tab（原为纯文字「选中白色加粗」）
         // + 右侧「换一批」——PC 在 tab 行右端同样有这个按钮，
@@ -365,7 +368,7 @@ fun HomeScreen(
             onPrev = { stepHero(-1) },
             onNext = { stepHero(1) },
             onPlay = { c -> onPlay(c) },
-            modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 12.dp),
+            modifier = Modifier.fillMaxWidth().height(heroH).padding(start = 24.dp, end = 24.dp, bottom = 12.dp),
         )
         }
 
@@ -373,7 +376,7 @@ fun HomeScreen(
             loading && cards.isEmpty() -> StatusBox(loading = true, error = null)
             error != null && cards.isEmpty() -> StatusBox(loading = false, error = error, onRetry = { refreshNonce++ })
             cards.isEmpty() -> StatusBox(loading = false, error = null, empty = true, emptyText = "这个分类暂时没有内容")
-            else -> BoxWithConstraints(Modifier.fillMaxSize()) {
+            else -> BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
                 // 卡片用**自然比例**（SeriesCardView 的 aspectRatio(0.755)），
                 // 不再按「两排铺满一屏」强制 cardHeight —— PC 端卡片的
                 // 封面是固定 3:4 比例，强制高度会把封面压扁/拉长（实测变形）。
@@ -487,8 +490,6 @@ private fun HomeHero(
 
     Box(
         modifier
-            .fillMaxWidth()
-            .height(372.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(Bg),
     ) {
@@ -499,7 +500,8 @@ private fun HomeHero(
                 modifier = Modifier
                     .matchParentSize()
                     // 与 PC 一致：封面直接放大铺底，不做高斯模糊
-                    .scale(1.25f),
+                    .scale(1.25f)
+                    .blur(24.dp),
                 contentScale = ContentScale.Crop,
             )
         }
@@ -510,9 +512,10 @@ private fun HomeHero(
                 .matchParentSize()
                 .background(
                     Brush.horizontalGradient(
-                        0f to Color(0xF00F0D0F),
-                        0.5f to Color(0x990F0D0F),
-                        1f to Color(0x2E0F0D0F),
+                        0f to Color(0xFA0B0A0C),
+                        0.45f to Color(0xC60B0A0C),
+                        0.78f to Color(0x8C0B0A0C),
+                        1f to Color(0x4D0B0A0C),
                     ),
                 ),
         )
