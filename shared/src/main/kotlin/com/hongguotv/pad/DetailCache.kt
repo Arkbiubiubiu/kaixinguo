@@ -103,11 +103,30 @@ object DetailCache {
         }
 
         val creators = buildList {
+            // 1) 演职人员 celebrities：上游现行字段（2026-12 实测），avatar 是真实图片 URL（.heic）。
+            //    之前只读 main_creator_users（上游已废弃、基本为空），导致详情页出品方头像空灰圆。
+            detail.optJSONArray("celebrities")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val b = arr.optJSONObject(i) ?: continue
+                    val name = b.optString("nickname").ifBlank { b.optString("role_name") }
+                    if (name.isEmpty()) continue
+                    add(
+                        Creator(
+                            id = b.optString("celebrity_id"),
+                            name = name,
+                            avatar = b.optString("avatar"),
+                            role = b.optString("sub_title"),
+                        ),
+                    )
+                }
+            }
+            // 2) 出品方 main_creator_users：旧字段，部分剧仍有；与上面同名去重后补充。
             detail.optJSONArray("main_creator_users")?.let { arr ->
                 for (i in 0 until arr.length()) {
                     val base = arr.optJSONObject(i)?.optJSONObject("base_info") ?: continue
                     val name = base.optString("user_name")
                     if (name.isEmpty()) continue
+                    if (any { it.name == name }) continue
                     val role = base.optJSONObject("user_tag")
                         ?.optJSONArray("sub_title_list")
                         ?.optJSONObject(0)?.optString("text").orEmpty()

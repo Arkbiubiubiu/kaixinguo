@@ -565,8 +565,11 @@ fun DetailScreen(
                     // 出品方（PC 同款：**横排小卡**——圆形小头像 + 名字 + 「出品方」，
                     // 原来 TV 是竖排大卡（56dp 头像占很大空间），与 PC 差异明显）
                     if (d.creators.isNotEmpty()) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            d.creators.take(4).forEach { c ->
+                        androidx.compose.foundation.layout.FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            d.creators.take(6).forEach { c ->
                                 Row(
                                     Modifier
                                         .clip(RoundedCornerShape(8.dp))
