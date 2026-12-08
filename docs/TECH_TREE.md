@@ -150,7 +150,7 @@
 | `X-AN-GO` | Android 本机取流 | `DeviceResolver.kt` + `openhongguo.jar`（gomobile） | 本机 Go 签名/取流兜底，`LocalResolverProvider` | `C-API` | `R-STREAM` 同类逻辑 |
 | `X-AN-CACHE` | Android 缓存/预载 | `FeedCache.kt`, `FeedPreload.kt` | 刷剧首屏磁盘缓存 24h、预载 5 部 | `A-FEED`, `D-CATALOG` | 本地文件 |
 | `X-AN-UPD` | Android 平台服务 | `Updater.kt`, `LogUploader.kt`, `UpdateProvider.kt` | APK 清单/ABI 选择/下载/sha/安装、日志上传 | `D-UPDATE`, `D-LOG` | `V-STATIC`, `V-SERVE` |
-| `X-BUILD` | 构建/签名/参数 | `build.gradle.kts` 两端，`android/release.sh` | 版本号、私有 `-P` 参数、flavor、ABI 拆分、MSI、签名 | 发布者 | `S-PC`, `S-PAD`, `S-TV` |
+| `X-BUILD` | 构建/签名/参数 | `build.gradle.kts` 两端，`tools/release.py` | 版本号、私有 `-P` 参数、flavor、ABI 拆分、MSI、签名 | 发布者 | `S-PC`, `S-PAD`, `S-TV` |
 
 ### 2.7 L5 服务端入口
 
