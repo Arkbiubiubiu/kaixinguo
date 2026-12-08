@@ -258,7 +258,7 @@ fun HomeScreen(
                     )
                     round++
                 }
-                val heated = runCatching { Api.fillHeat(p.cards) }.getOrDefault(p.cards)
+                val heated = runCatching { Api.fillHeat((p.cards + cards.toList()).distinctBy { it.seriesId }) }.getOrDefault(p.cards)
                 val snapshot = withContext(Dispatchers.Main) {
                     // 原地替换已有卡的热度（不重建列表、保焦点/滚动）
                     val byId = heated.associateBy { it.seriesId }
@@ -308,7 +308,13 @@ fun HomeScreen(
                 }
                 if (next != null && next.cards.isNotEmpty()) {
                     val known = cards.map { it.seriesId }.toSet()
-                    val fresh = next.cards.filter { it.seriesId !in known }
+                    var fresh = next.cards.filter { it.seriesId !in known }
+                    // 翻页出来的新卡也补一轮热度（否则这些卡缺热度就空着）
+                    if (fresh.isNotEmpty()) {
+                        fresh = withContext(Dispatchers.IO) {
+                            runCatching { Api.fillHeat(fresh) }.getOrDefault(fresh)
+                        }
+                    }
                     cards.addAll(fresh)
                     cursor = next
                     hasMore = next.hasMore
