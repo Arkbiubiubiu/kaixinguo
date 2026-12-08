@@ -369,7 +369,7 @@ fun HomeScreen(
                 onPrev = { stepHero(-1) },
                 onNext = { stepHero(1) },
                 onPlay = { c -> onPlay(c) },
-                modifier = Modifier.fillMaxWidth().height(300.dp).padding(start = 24.dp, end = 24.dp, bottom = 12.dp),
+                modifier = Modifier.fillMaxWidth().height(270.dp).padding(start = 24.dp, end = 24.dp, bottom = 12.dp),
             )
         }
 
