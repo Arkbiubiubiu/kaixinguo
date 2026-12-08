@@ -363,7 +363,7 @@ fun HomeScreen(
                 onPrev = { stepHero(-1) },
                 onNext = { stepHero(1) },
                 onPlay = { c -> onPlay(c) },
-                modifier = Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 12.dp),
+                modifier = Modifier.fillMaxWidth().height(300.dp).padding(start = 24.dp, end = 24.dp, bottom = 12.dp),
             )
         }
 
@@ -516,7 +516,7 @@ private fun HomeHero(
         )
         Row(
             Modifier
-                .fillMaxWidth()
+                .fillMaxSize()
                 .padding(horizontal = 24.dp, vertical = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(24.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -526,8 +526,8 @@ private fun HomeHero(
                 // 底下垫一个转动的小圈，图到了自然盖住（AsyncImage 未完成时是透明的）。
                 Box(
                     Modifier
-                        .width(156.dp)
-                        .height(208.dp)
+                        .fillMaxHeight()
+                        .aspectRatio(3f / 4f)
                         .clip(RoundedCornerShape(12.dp))
                         .background(Panel),
                     contentAlignment = Alignment.Center,
@@ -546,8 +546,8 @@ private fun HomeHero(
                 // 不要留一块空板子让人以为卡死。
                 Box(
                     Modifier
-                        .width(156.dp)
-                        .height(208.dp)
+                        .fillMaxHeight()
+                        .aspectRatio(3f / 4f)
                         .clip(RoundedCornerShape(12.dp))
                         .background(Panel),
                     contentAlignment = Alignment.Center,
@@ -557,7 +557,8 @@ private fun HomeHero(
             }
             Column(
                 Modifier
-                    .weight(1f),
+                    .weight(1f)
+                    .fillMaxHeight(),
                 verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.Top),
             ) {
                 if (tags.isNotEmpty()) {
