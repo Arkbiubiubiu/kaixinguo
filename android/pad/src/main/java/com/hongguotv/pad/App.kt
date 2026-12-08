@@ -698,14 +698,13 @@ private fun NavRail(
                                 // 把焦点抢回当前分类一次 —— 用户表现为「按下去又被弹回来」。
                                 .onFocusChanged { if (it.isFocused) onFocused(item.screen) }
                                 .clickable { onPick(item.screen) }
-                                // 侧栏只认「上下移动 + 确定进入」。右键以前被当成确认
-                                // （按下就切板块），用户明确不要；但什么也不做的话按 → 完全没反应，
-                                // 用户会以为遥控器坏了。现在：右键不切板块，只把焦点送进内容区。
+                                // 用户明确设计的 TV 遥控器规则：焦点在左侧导航栏时，**只认上/下移动 + 确定进入**，
+                                // 左、右键都无效（不切板块、也不把焦点送进内容区）。这里把左/右键吃掉（返回 true），
+                                // 既阻止 onRight 触发、也阻止几何焦点搜索经「1dp 焦点跳板」把焦点漏进内容区。
                                 .onPreviewKeyEvent { ev ->
-                                    if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionRight) {
-                                        onRight()
-                                        true
-                                    } else false
+                                    if (ev.type == KeyEventType.KeyDown &&
+                                        (ev.key == Key.DirectionRight || ev.key == Key.DirectionLeft)
+                                    ) true else false
                                 }
                         },
                     )
