@@ -202,26 +202,29 @@ internal fun HistoryTab(filter: Int, setFilter: (Int) -> Unit, onPlay: (String, 
             }
             Spacer(Modifier.weight(1f))
             // 搜索看过的剧（与 PC 历史页同一项；收藏/点赞 tab 不显示）
-            BasicTextField(
-                value = search,
-                onValueChange = { search = it; UiMemo.recordsSearch = it },
-                textStyle = TextStyle(color = TextMain, fontSize = 14.sp),
-                cursorBrush = SolidColor(Red),
-                singleLine = true,
-                modifier = Modifier
-                    .width(220.dp)
-                    .height(36.dp)
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(PanelHi)
-                    .padding(horizontal = 14.dp),
-                decorationBox = { inner ->
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) {
-                        if (search.isEmpty()) Text("搜索看过的剧", color = TextDim, fontSize = 13.sp)
-                        inner()
-                    }
-                },
-            )
-            Spacer(Modifier.width(8.dp))
+            // 仅 TV 版去掉（用户要求）；Pad/触屏保留
+            if (!Store.appContext.packageName.endsWith("nativeapp")) {
+                BasicTextField(
+                    value = search,
+                    onValueChange = { search = it; UiMemo.recordsSearch = it },
+                    textStyle = TextStyle(color = TextMain, fontSize = 14.sp),
+                    cursorBrush = SolidColor(Red),
+                    singleLine = true,
+                    modifier = Modifier
+                        .width(220.dp)
+                        .height(36.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(PanelHi)
+                        .padding(horizontal = 14.dp),
+                    decorationBox = { inner ->
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) {
+                            if (search.isEmpty()) Text("搜索看过的剧", color = TextDim, fontSize = 13.sp)
+                            inner()
+                        }
+                    },
+                )
+                Spacer(Modifier.width(8.dp))
+            }
             if (!managing && !confirmClear) {
                 // 一键清空保留，但必须二次确认（与 PC 同语义）
                 Text(
