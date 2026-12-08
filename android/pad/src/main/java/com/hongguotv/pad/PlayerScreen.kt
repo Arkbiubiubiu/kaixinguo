@@ -234,8 +234,9 @@ fun PlayerScreen(
     LaunchedEffect(seriesId, index) { seasonJumping = false }
     var position by remember { mutableStateOf(0L) }
     var playing by remember { mutableStateOf(true) }
-    // 卡顿看门狗：画面/进度 8 秒不动就重新取一次流，别让用户对着黑屏干等
-    val watchdog = remember { StallWatchdog() }
+    // 卡顿看门狗：画面/进度不动就重新取一次流，别让用户对着黑屏干等。
+    // 安卓/TV 用更积极的参数（5.5秒判定、最多3次重试），卡顿时更快自愈；不改 PC 共用默认。
+    val watchdog = remember { StallWatchdog(stallMs = 5_500L, maxRetries = 3) }
 
     val focus = remember { FocusRequester() }
     /** 错误态「重试」按钮的焦点（TV 上要能默认聚焦、确定=重试） */
@@ -312,7 +313,9 @@ fun PlayerScreen(
 
     val player = remember(decodeGen) {
         val load = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(20_000, 60_000, 400, 800)
+            // 缓冲调大（min 25s / max 90s，短剧一集常40~60s可整集缓冲）：CDN 抖动/瞬断时靠缓冲顶住不断流；
+            // 卡顿后重新缓冲门槛 800→2000ms：多缓一点再播，减少"卡-播-再卡"的反复抖动。
+            .setBufferDurationsMs(25_000, 90_000, 800, 2_000)
             .build()
         // 视频解码：**永远只用硬件解码**（MediaCodec 默认选择），不再提供/自动切软解。
         // 硬解失败按「播放出错/重试」处理，绝不回退软解。
@@ -979,6 +982,8 @@ fun PlayerScreen(
                         }
                         ps.preparing = true
                         ps.failed = null
+                        // 卡顿时给用户明确提示（片源波动正在自动恢复），别只对着黑屏干等
+                        prepareNote = "片源波动，正在自动恢复…"
                         ps.attempt += 1
                     }
                     StallWatchdog.Decision.GIVE_UP -> {
