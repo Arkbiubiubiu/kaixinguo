@@ -304,6 +304,8 @@ object Store : AccountState {
     fun ids(key: String): List<String> = ShelfStore.ids(key)
 
     fun toggleCard(key: String, card: SeriesCard): Boolean = ShelfStore.toggleCard(key, card)
+    /** 明确设为 on/off（幂等）；预约统一状态用。 */
+    fun setCard(key: String, card: SeriesCard, on: Boolean) = ShelfStore.setCard(key, card, on)
 
     fun replaceCards(key: String, cards: List<SeriesCard>) = ShelfStore.replaceCards(key, cards)
 

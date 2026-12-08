@@ -90,14 +90,13 @@ fun DetailScreen(
     var error by remember(seriesId) { mutableStateOf<String?>(null) }
     var loading by remember(seriesId) { mutableStateOf(true) }
     var favorite by remember(seriesId) { mutableStateOf(Store.contains(Store.KEY_FAVORITE, seriesId)) }
-    // 云端「已预约」优先：换设备后本地没有记录，但服务端有
-    var reserved by remember(seriesId) { mutableStateOf(Store.contains(Store.KEY_RESERVE, seriesId)) }
     var followed by remember(seriesId) { mutableStateOf(Store.contains(Store.KEY_FOLLOW, seriesId)) }
     var relatedGroups by remember(seriesId) { mutableStateOf<List<RelatedGroup>>(emptyList()) }
     /** 同一部剧的全部季（plan 接口）；相关推荐会漏季，这里单独补一份完整的 */
     var seasons by remember(seriesId) { mutableStateOf<List<SeasonRef>>(emptyList()) }
     // 服务端已预约的 series_id：相关推荐里每张待上线卡的「预约 / 已预约」靠它
-    var reservedIds by remember(seriesId) { mutableStateOf<Set<String>>(emptySet()) }
+    // 预约状态唯一真相源：主按钮/季胶囊/相关卡全用这一份；本地已有先显示，进页再用云端校准
+    var reservedIds by remember(seriesId) { mutableStateOf(Store.ids(Store.KEY_RESERVE).toSet()) }
     var reviews by remember(seriesId) { mutableStateOf<List<ReviewItem>>(emptyList()) }
     /** 评分/人数（剧评接口 extra，与 PC 同源） */
     var reviewScore by remember(seriesId) { mutableStateOf("") }
@@ -151,25 +150,26 @@ fun DetailScreen(
      */
     fun toggleReserveOnCard(card: SeriesCard) {
         val on = !reservedIds.contains(card.seriesId)
+        // 乐观更新：唯一状态 reservedIds + 本地缓存（明确 set，不翻转），所有入口同步
         reservedIds = if (on) reservedIds + card.seriesId else reservedIds - card.seriesId
-        Store.toggleCard(Store.KEY_RESERVE, card)
+        Store.setCard(Store.KEY_RESERVE, card, on)
+        if (!Store.loggedIn) {
+            // 未登录：纯本机预约，不回滚、不撒谎
+            ReserveUi.onToggled(card, on)
+            actionMsg = if (on) "未登录，已在本机预约，登录后自动同步" else "已取消预约"
+            return
+        }
         scope.launch(Dispatchers.IO) {
             val ok = runCatching { ShelfRepository.toggle(ShelfKind.Reserve, card.seriesId, on) }.getOrDefault(false)
             withContext(Dispatchers.Main) {
-                if (!ok) {
-                    if (Store.loggedIn) {
-                        // 登录态下写失败 = 真的没写上，整体回滚
-                        reservedIds = if (on) reservedIds - card.seriesId else reservedIds + card.seriesId
-                        Store.toggleCard(Store.KEY_RESERVE, card)
-                        actionMsg = "预约没同步成功，检查网络后重试"
-                    } else {
-                        // 未登录：保留本地记录（离线也能标记），只是不会同步到账号
-                        actionMsg = "未登录，预约只保存在本机，登录后会同步"
-                    }
-                } else {
-                    // 写成功：彻底失效预约缓存 + 乐观增删预约列表卡片（回预约页立即 +1）
+                if (ok) {
                     ReserveUi.onToggled(card, on)
                     actionMsg = if (on) "已预约，上线会在「预约」里提醒你" else "已取消预约"
+                } else {
+                    // 登录态写失败：整体回滚（UI+本地一起回到原状态）
+                    reservedIds = if (on) reservedIds - card.seriesId else reservedIds + card.seriesId
+                    Store.setCard(Store.KEY_RESERVE, card, !on)
+                    actionMsg = "预约没同步成功，检查网络后重试"
                 }
             }
         }
@@ -228,7 +228,7 @@ fun DetailScreen(
         // 云端历史、相关推荐、季清单、剧评……实测进详情页要转 2 秒圈，
         // 而「详情已经到了却还不显示」正是焦点被抢那件事的土壤。
         resumeIdx = Store.progress(seriesId)
-        d?.let { if (it.onlineSubscribed && !reserved) reserved = true }
+        d?.let { if (it.onlineSubscribed && seriesId !in reservedIds) { reservedIds = reservedIds + seriesId; Store.setCard(Store.KEY_RESERVE, cardOf(d), true) } }
         error = if (d == null) "详情没加载出来（网络问题）" else null
         loading = false
 
@@ -257,9 +257,9 @@ fun DetailScreen(
                     Store.toggleCard(Store.KEY_FAVORITE, cardOf(d))
                 }
                 val resIds = withContext(Dispatchers.IO) { runCatching { Api.reserveIds() }.getOrDefault(emptySet()) }
-                if (sid in resIds && !Store.contains(Store.KEY_RESERVE, sid)) {
-                    reserved = true
-                    Store.toggleCard(Store.KEY_RESERVE, cardOf(d))
+                if (sid in resIds) {
+                    reservedIds = reservedIds + sid
+                    if (!Store.contains(Store.KEY_RESERVE, sid)) Store.setCard(Store.KEY_RESERVE, cardOf(d), true)
                 }
                 if (d.followed && !followed) {
                     followed = true
@@ -311,7 +311,6 @@ fun DetailScreen(
                 runCatching { Api.reservedIds() }.getOrDefault(emptySet())
             }
             reservedIds = ids
-            if (ids.contains(seriesId)) reserved = true
         }
         launch {
             reviews = withContext(Dispatchers.IO) {
@@ -611,37 +610,15 @@ fun DetailScreen(
                                     .focusRequester(playFocus)
                                     .onPlaced { autoFocusPlay() }
                                     .onFocusChanged { if (it.isFocused) detailScrollTop() }
-                                    .clickable {
-                                        val next = !reserved
-                                        reserved = next
-                                        Store.toggleCard(Store.KEY_RESERVE, cardOf(d))
-                                        scope.launch(Dispatchers.IO) {
-                                            val ok = runCatching { ShelfRepository.toggle(ShelfKind.Reserve, seriesId, next) }
-                                                .getOrDefault(false)
-                                            if (!ok) withContext(Dispatchers.Main) {
-                                                reserved = !next
-                                                Store.toggleCard(Store.KEY_RESERVE, cardOf(d))
-                                                actionMsg = if (Store.loggedIn) {
-                                                    "预约没同步成功，检查网络后重试"
-                                                } else {
-                                                    "未登录，预约只保存在本机"
-                                                }
-                                            } else {
-                                                ReserveUi.onToggled(cardOf(d), next)
-                                                if (next) withContext(Dispatchers.Main) {
-                                                    actionMsg = "已预约，上线会在「预约」里提醒你"
-                                                }
-                                            }
-                                        }
-                                    }
+                                    .clickable { cardOf(d)?.let { toggleReserveOnCard(it) } }
                                     .clip(RoundedCornerShape(8.dp))
-                                    .background(if (reserved) PanelHi else Red)
+                                    .background(if (seriesId in reservedIds) PanelHi else Red)
                                     .padding(horizontal = 18.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
-                                    if (reserved) "已预约 · 上线提醒" else "预约上线提醒",
-                                    color = if (reserved) TextDim else Color.White,
+                                    if (seriesId in reservedIds) "✓ 已预约 · 上线提醒" else "＋ 预约上线提醒",
+                                    color = if (seriesId in reservedIds) TextDim else Color.White,
                                     fontSize = 17.sp,
                                     fontWeight = FontWeight.Bold,
                                 )

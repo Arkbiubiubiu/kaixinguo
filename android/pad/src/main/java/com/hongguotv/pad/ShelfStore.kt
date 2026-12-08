@@ -65,6 +65,18 @@ object ShelfStore {
         return on
     }
 
+    /** 明确把某 id 设为 on/off（幂等，不翻转）。预约等多入口共用同一状态时用它，避免 toggle 来回翻转错乱。 */
+    fun setCard(key: String, card: SeriesCard, on: Boolean) {
+        val set = readSet(key)
+        val changed = if (on) set.add(card.seriesId) else set.remove(card.seriesId)
+        if (changed) writeSet(key, set)
+        val arr = runCatching { JSONArray(Store.prefs().getString("cards_$key", "[]")) }.getOrDefault(JSONArray())
+        val out = JSONArray()
+        for (i in 0 until arr.length()) { val o = arr.optJSONObject(i) ?: continue; if (o.optString("seriesId") != card.seriesId) out.put(o) }
+        if (on) out.put(card.toJson())
+        Store.prefs().edit().putString("cards_$key", out.toString()).apply()
+    }
+
     /** 整体替换某个列表（云端为准时用）。不能循环 toggle：id 已存在时 toggle 会把它删掉。 */
     fun replaceCards(key: String, cards: List<SeriesCard>) {
         writeSet(key, cards.map { it.seriesId }.distinct())
