@@ -162,7 +162,8 @@ fun FollowReserveScreen(
 
     val updates = cards.filter { unseen(it) > 0 }
     val online = cards.filter { !it.upcoming }
-    val upcoming = cards.filter { it.upcoming }
+    // 待上线：按本机记录的预约时间倒序（最近预约的排最前）；无时间记录(旧预约)稳定排在后
+    val upcoming = cards.filter { it.upcoming }.sortedByDescending { Store.reserveTimeOf(it.seriesId) }
     val pool = when {
         mode == 0 && tab == 0 -> cards
         mode == 0 -> updates

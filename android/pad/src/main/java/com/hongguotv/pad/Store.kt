@@ -307,6 +307,46 @@ object Store : AccountState {
     /** 明确设为 on/off（幂等）；预约统一状态用。 */
     fun setCard(key: String, card: SeriesCard, on: Boolean) = ShelfStore.setCard(key, card, on)
 
+    // ---------------- 预约时间（本机记录：点预约那一刻；用于预约页「待上线」按最近预约排前） ----------------
+    private const val KEY_RESERVE_TIME = "reserve_times"
+
+    /** 取某剧本机记录的预约时间（毫秒）；没有记录返回 0。 */
+    fun reserveTimeOf(seriesId: String): Long {
+        if (seriesId.isBlank()) return 0L
+        val raw = p().getString(KEY_RESERVE_TIME, "").orEmpty()
+        for (e in raw.split(SEP)) {
+            val i = e.indexOf(':')
+            if (i > 0 && e.substring(0, i) == seriesId) return e.substring(i + 1).toLongOrNull() ?: 0L
+        }
+        return 0L
+    }
+
+    /** 记下预约时刻（点预约时调）。 */
+    fun markReserveTime(seriesId: String, at: Long = System.currentTimeMillis()) {
+        if (seriesId.isBlank()) return
+        val map = readReserveTimes()
+        map[seriesId] = at
+        p().edit().putString(KEY_RESERVE_TIME, map.entries.joinToString(SEP) { "${it.key}:${it.value}" }).apply()
+    }
+
+    /** 取消预约时清掉时间记录。 */
+    fun clearReserveTime(seriesId: String) {
+        if (seriesId.isBlank()) return
+        val map = readReserveTimes()
+        if (map.remove(seriesId) != null) {
+            p().edit().putString(KEY_RESERVE_TIME, map.entries.joinToString(SEP) { "${it.key}:${it.value}" }).apply()
+        }
+    }
+
+    private fun readReserveTimes(): LinkedHashMap<String, Long> {
+        val map = LinkedHashMap<String, Long>()
+        p().getString(KEY_RESERVE_TIME, "").orEmpty().split(SEP).forEach { e ->
+            val i = e.indexOf(':')
+            if (i > 0) e.substring(i + 1).toLongOrNull()?.let { map[e.substring(0, i)] = it }
+        }
+        return map
+    }
+
     fun replaceCards(key: String, cards: List<SeriesCard>) = ShelfStore.replaceCards(key, cards)
 
     fun card(key: String, seriesId: String): SeriesCard? = ShelfStore.card(key, seriesId)

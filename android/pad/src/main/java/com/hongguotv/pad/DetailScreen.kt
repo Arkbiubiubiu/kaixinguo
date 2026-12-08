@@ -153,6 +153,8 @@ fun DetailScreen(
         // 乐观更新：唯一状态 reservedIds + 本地缓存（明确 set，不翻转），所有入口同步
         reservedIds = if (on) reservedIds + card.seriesId else reservedIds - card.seriesId
         Store.setCard(Store.KEY_RESERVE, card, on)
+        // 记录/清除本机预约时刻（预约页「待上线」按最近预约排前）
+        if (on) Store.markReserveTime(card.seriesId) else Store.clearReserveTime(card.seriesId)
         if (!Store.loggedIn) {
             // 未登录：纯本机预约，不回滚、不撒谎
             ReserveUi.onToggled(card, on)
