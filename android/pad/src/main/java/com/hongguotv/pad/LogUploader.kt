@@ -66,8 +66,14 @@ object LogUploader {
 
         val base = BuildConfig.DEFAULT_PLAY_BASES.split(',')
             .map { it.trim() }.firstOrNull { it.isNotEmpty() } ?: return
+        // 唯一设备ID：首次生成并持久保存，用于服务端统计"设备台数"（同型号多台也能分开）
+        val deviceId = prefs.getString("device_id", null)
+            ?: java.util.UUID.randomUUID().toString().also {
+                prefs.edit().putString("device_id", it).apply()
+            }
         val payload = JSONObject()
             .put("device", android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL)
+            .put("device_id", deviceId)
             .put("platform", if (context.packageName.endsWith("nativeapp")) "android-tv" else "android-pad")
             .put("version", BuildConfig.VERSION_NAME)
             .put("lines", text.takeLast(200_000))

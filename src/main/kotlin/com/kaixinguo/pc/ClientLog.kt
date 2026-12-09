@@ -51,8 +51,16 @@ object ClientLog {
             .map { it.trim() }.firstOrNull { it.isNotEmpty() } ?: return
         val os = System.getProperty("os.name") ?: "Windows"
         val device = (System.getenv("COMPUTERNAME") ?: "PC") + " ($os)"
+        // 唯一设备ID：首次生成并持久保存，用于服务端统计"设备台数"
+        val deviceIdFile = File(dir, "device_id.txt")
+        val deviceId = runCatching { deviceIdFile.readText().trim() }.getOrNull()
+            ?.takeIf { it.isNotBlank() }
+            ?: java.util.UUID.randomUUID().toString().also {
+                runCatching { deviceIdFile.writeText(it) }
+            }
         val payload = org.json.JSONObject()
             .put("device", device)
+            .put("device_id", deviceId)
             .put("platform", "pc")
             .put("version", BuildInfo.VERSION)
             .put("lines", text.takeLast(200_000))
