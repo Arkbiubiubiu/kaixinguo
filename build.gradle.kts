@@ -16,7 +16,8 @@ dependencies {
     implementation("net.java.dev.jna:jna-platform:5.14.0")
     implementation(compose.desktop.currentOs)
     implementation(compose.material3)
-    implementation(compose.materialIconsExtended)
+    // 瘦身：material-icons-extended(36MB) 裁成只含实际用到的图标(100KB)。核心图标由 material 自带。
+    implementation(files("libs/icons-trim.jar"))
 
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.json:json:20240303")
