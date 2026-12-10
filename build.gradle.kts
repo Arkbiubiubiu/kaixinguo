@@ -34,7 +34,7 @@ val buildPairBase = (findProperty("pairBase") as String?)?.trim().orEmpty()
 
 // 版本号唯一来源：发版只改这一行，packageVersion 和代码里的 BuildInfo 都从这里生成。
 // tools/release.py 可用 -PpcVersion 覆盖，源码仍是默认值。
-val pcVersion = (findProperty("pcVersion") as String?)?.trim()?.takeIf { it.isNotEmpty() } ?: "1.2.155"
+val pcVersion = (findProperty("pcVersion") as String?)?.trim()?.takeIf { it.isNotEmpty() } ?: "1.2.156"
 val pcCode = pcVersion.split('.').let { it[0].toInt() * 10000 + it[1].toInt() * 100 + it[2].toInt() }
 
 val generateBuildDefaults = tasks.register("generateBuildDefaults") {
@@ -94,6 +94,12 @@ compose.desktop {
             packageVersion = pcVersion
             // 安装包 / 快捷方式 / 任务栏图标（与安卓启动图标同一张）
             windows {
+                // 装到用户目录(%LOCALAPPDATA%\开心果)，普通权限可写 → 应用内自动更新(免提权 robocopy 覆盖)才能成功。
+                // 之前默认装 Program Files，普通权限覆盖不了，导致"点更新跳首页但没升级"。
+                perUserInstall = true
+                // 独立的升级标识：与历史的 Program Files 旧版(旧升级标识)隔离，新版直接装到用户目录、
+                // 不会触发"卸载旧版需管理员"的失败(Error 1730)。
+                upgradeUuid = "A1B2C3D4-E5F6-4A7B-8C9D-0E1F2A3B4C5D"
                 iconFile.set(project.layout.projectDirectory.file("brand.ico"))
             }
             // 把 ffmpeg.exe 一起打进安装包（HEIC 封面 + HEVC 播放都靠它）
