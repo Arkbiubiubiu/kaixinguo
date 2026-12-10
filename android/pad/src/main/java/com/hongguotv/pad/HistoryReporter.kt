@@ -10,6 +10,7 @@ object HistoryReporter {
     fun onPlayed(seriesId: String, title: String, cover: String, episode: Int, total: Int, positionMs: Long) {
         if (seriesId.isEmpty() || episode <= 0 || positionMs <= 0L) return
         Store.recordPlayback(seriesId, title, cover, episode, total, positionMs)
+        runCatching { Api.historyPostOne(seriesId, title, episode, total, positionMs) }
     }
 
     fun sync() {

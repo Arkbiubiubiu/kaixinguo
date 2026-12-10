@@ -2342,14 +2342,20 @@ object Api {
         if (key != null) {
             val bases = serverBases().map { it.trimEnd('/') } + HISTORY_BASES
             for (base in bases.distinct()) {
-                val url = "$base/api/history?key=$key"
-                val remoteText = runCatching { get(url) }.getOrNull() ?: continue
+                val _hb = histVerCache
+                val _u = "$base/api/history?key=$key&slim=1" + (if (_hb.isNotEmpty()) "&ver=" + _hb else "")
+                val remoteText = runCatching { get(_u) }.getOrNull() ?: continue
                 if (remoteText.isEmpty()) continue
+                val _obj = runCatching { JSONObject(remoteText) }.getOrNull() ?: continue
+                if (_obj.optBoolean("notModified", false)) {
+                    histVerCache = _obj.optString("ver")
+                    break
+                }
                 legacy = runCatching {
-                    val arr = JSONObject(remoteText).optJSONArray("items") ?: JSONArray()
+                    val arr = _obj.optJSONArray("items") ?: JSONArray()
                     (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
                 }.getOrDefault(emptyList())
-                writeUrl = url
+                histVerCache = _obj.optString("ver")
                 break
             }
         }
@@ -2359,12 +2365,6 @@ object Api {
         }
         val merged = App.state.mergeHistory(official + legacy)
         Log.d("PadWrite", "historySync official=${official.size} legacy=${legacy.size} merged=${merged.size}")
-        if (writeUrl != null) {
-            runCatching {
-                val payload = JSONObject().put("items", JSONArray().also { out -> merged.forEach { out.put(it) } })
-                requestOnce(writeUrl, payload.toString(), UA)
-            }
-        }
         return true
     }
 
@@ -2373,6 +2373,38 @@ object Api {
      * /api/history 的 POST 是合并语义，只删本地的话下次同步又会把云端记录合并回来，
      * 用户看到的就是「清空没用」。
      */
+    private var histPostAt = 0L
+    private var histVerCache: String = ""
+    private var histPending: JSONObject? = null
+
+    /** 增量上报一条观看历史：只发"哪部剧/第几集/第几秒"一条，去封面、light 不回全量。实时且省流量。 */
+    fun historyPostOne(seriesId: String, title: String, episode: Int, total: Int, positionMs: Long) {
+        if (!App.state.loggedIn || seriesId.isEmpty() || episode <= 0 || positionMs <= 0L) return
+        val key = historyKey() ?: return
+        histPending = JSONObject()
+            .put("seriesId", seriesId)
+            .put("title", title.take(120))
+            .put("episode", episode)
+            .put("total", total)
+            .put("positionMs", positionMs)
+            .put("at", System.currentTimeMillis())
+        val now = System.currentTimeMillis()
+        if (now - histPostAt < 5_000L) return
+        histPostAt = now
+        val row = histPending ?: return
+        Thread {
+            runCatching {
+                val bases = serverBases().map { it.trimEnd('/') } + HISTORY_BASES
+                val payload = JSONObject().put("items", JSONArray().put(row)).put("light", true).toString()
+                for (base in bases.distinct()) {
+                   val r = runCatching { requestOnce("$base/api/history?key=$key", payload, UA) }.getOrNull() ?: continue
+                    runCatching { JSONObject(r) }.getOrNull()?.optString("ver")?.let { histVerCache = it }
+                    break
+                }
+            }
+        }.apply { isDaemon = true; name = "hgtv-hist-post" }.start()
+    }
+
     fun historyDelete(seriesIds: List<String>): Boolean {
         val key = historyKey() ?: return false
         val body = JSONObject()

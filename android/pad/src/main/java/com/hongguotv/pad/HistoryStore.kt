@@ -155,6 +155,9 @@ object HistoryStore {
         return list
     }
 
+    fun histVer(): String = Store.prefs().getString("hist_ver", "") ?: ""
+    fun setHistVer(v: String) { if (v.isNotEmpty()) Store.prefs().edit().putString("hist_ver", v).apply() }
+
     fun clearHistory() {
         Store.prefs().edit().remove("history").apply()
         historyStamp.value = System.currentTimeMillis()
