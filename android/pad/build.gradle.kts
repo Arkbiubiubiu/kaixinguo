@@ -13,10 +13,11 @@ android {
         targetSdk = 36
         // 发版流水线 tools/release.py 可用 -PversionCode/-PversionName 覆盖；
         // 不带参数时保持源码里的版本（AGENTS.md 的“版本唯一来源”仍然成立）。
-        versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 402
+        versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 406
         versionName = (project.findProperty("versionName") as String?)?.trim()
-            ?.takeIf { it.isNotEmpty() } ?: "2.2.282"
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
+            ?.takeIf { it.isNotEmpty() } ?: "2.2.286"
+        // 瘦身：移除 x86_64（仅模拟器/PCharmony 用，真机 arm 不用）；保留 arm64(现代)+v7a(老设备)
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
 
         // 服务器地址不写死在源码里：自用版构建时传 -PsignUrl=... -PplayBases=... -PplayToken=...
         // 公开版什么都不传 → 三个值都是空，由使用者在「设置」里自己填，仓库里也不会泄露任何地址。
@@ -100,7 +101,7 @@ android {
         abi {
             isEnable = true
             reset()
-            include("arm64-v8a", "armeabi-v7a", "x86_64")
+            include("arm64-v8a", "armeabi-v7a")
             isUniversalApk = true
         }
     }

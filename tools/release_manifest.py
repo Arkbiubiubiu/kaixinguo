@@ -56,11 +56,10 @@ def main():
             for key, abi in (
                 ("arm64-v8a", "arm64-v8a"),
                 ("armeabi-v7a", "armeabi-v7a"),
-                ("x86_64", "x86_64"),
             )
         }
         for k, v in abis.items():
-            v["path"] = f"{prefix}-{a.version}-{ {'arm64-v8a':'arm64','armeabi-v7a':'v7a','x86_64':'x86'}[k] }.apk"
+            v["path"] = f"{prefix}-{a.version}-{ {'arm64-v8a':'arm64','armeabi-v7a':'v7a'}[k] }.apk"
         uni_node = node(uni)
         uni_node["path"] = f"{prefix}-{a.version}.apk"
         data = {

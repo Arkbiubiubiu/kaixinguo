@@ -286,7 +286,7 @@ def stage_android(version, code, notes, url_base):
         uni_dst = os.path.join(out, "%s-%s.apk" % (prefix, version))
         shutil.copy2(uni, uni_dst)
         files[os.path.basename(uni_dst)] = uni_dst
-        for abi, tag in (("arm64-v8a", "arm64"), ("armeabi-v7a", "v7a"), ("x86_64", "x86")):
+        for abi, tag in (("arm64-v8a", "arm64"), ("armeabi-v7a", "v7a")):
             src = apk_path(flavor, abi)
             if not os.path.isfile(src):
                 die("缺少 ABI 包: " + src)
