@@ -180,8 +180,20 @@ object Api {
     private fun URL.open(): HttpURLConnection = openConnection() as HttpURLConnection
 
     private fun serverBases(): List<String> {
-        val pref = preferredBase ?: return PLAY_BASES
-        return listOf(pref) + PLAY_BASES.filter { it != pref }
+        // 前两条(樱花主线/备线)按天对调顺序，实现"每天轮换"；其余(CF兜底)永远排最后。
+        val ordered = rotateDaily(PLAY_BASES)
+        val pref = preferredBase
+        // preferredBase 只对"非前两条"生效，避免破坏每天的轮换顺序
+        if (pref != null && pref !in ordered.take(2)) return listOf(pref) + ordered.filter { it != pref }
+        return ordered
+    }
+
+    /** 前两条(樱花线)按 UTC 天数奇偶对调，每条线每 24 小时轮到一次主用。 */
+    private fun rotateDaily(bases: List<String>): List<String> {
+        if (bases.size < 2) return bases
+        val even = ((System.currentTimeMillis() / 86_400_000L) % 2L) == 0L
+        val head = if (even) listOf(bases[0], bases[1]) else listOf(bases[1], bases[0])
+        return head + bases.drop(2)
     }
 
     private fun baseQuery(): String = device.entries.joinToString("&") { "${it.key}=${it.value}" }
