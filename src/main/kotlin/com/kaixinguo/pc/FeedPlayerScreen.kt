@@ -163,6 +163,7 @@ internal fun FeedPlayerPage(onDetail: (String) -> Unit, onComments: (String) -> 
 
     LaunchedEffect(tab) {
         // 从详情/播放返回同一次刷剧会话：保留当前剧与位置（只此一种例外）。
+        withContext(Dispatchers.IO) { runCatching { PcStore.syncFeedBlockFromServer() } }
         val returning = PageMemo.feedReturnKeep &&
             cards.isNotEmpty() && tab == PageMemo.feedTab
         PageMemo.feedReturnKeep = false
@@ -315,7 +316,7 @@ internal fun FeedPlayerPage(onDetail: (String) -> Unit, onComments: (String) -> 
             // 不看这部剧：屏蔽当前剧并切到下一部（只在刷剧里隐藏，不影响搜索/榜单）
             OutlineButton(
                 text = "不看这部剧",
-                modifier = Modifier.align(Alignment.TopCenter).padding(top = 12.dp),
+                modifier = Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 12.dp),
             ) {
                 val c = cards.getOrNull(cursor)
                 if (c != null) {

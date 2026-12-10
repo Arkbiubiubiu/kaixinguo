@@ -2092,6 +2092,34 @@ object Api {
     private var lastHistSyncAt = 0L
     private val histSyncLock = Any()
 
+    /** 拉取账号的刷剧屏蔽清单（跨设备同步用）。未登录返回空。 */
+    fun feedBlockGet(): List<JSONObject> {
+        if (!App.state.loggedIn) return emptyList()
+        val key = historyKey() ?: return emptyList()
+        for (base in serverBases()) {
+            val t = runCatching { get("${base.trimEnd('/')}/api/feedblock?key=$key") }.getOrNull() ?: continue
+            if (t.isEmpty()) continue
+            val arr = runCatching { JSONObject(t).optJSONArray("items") }.getOrNull() ?: continue
+            return (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
+        }
+        return emptyList()
+    }
+
+    /** 上报刷剧屏蔽变更（add/remove/clear）到服务器，供其它设备同步。 */
+    fun feedBlockPush(op: String, seriesId: String = "", title: String = "") {
+        if (!App.state.loggedIn) return
+        val key = historyKey() ?: return
+        val body = JSONObject().put("op", op).put("seriesId", seriesId).put("title", title).toString()
+        Thread {
+            runCatching {
+                for (base in serverBases()) {
+                    val r = runCatching { requestOnce("${base.trimEnd('/')}/api/feedblock?key=$key", body, UA) }.getOrNull()
+                    if (r != null) break
+                }
+            }
+        }.apply { isDaemon = true; name = "hgtv-feedblock" }.start()
+    }
+
     fun historyKey(): String? {
         if (!App.state.loggedIn) return null
         val uid = App.state.accountUid

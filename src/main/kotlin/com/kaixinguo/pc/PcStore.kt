@@ -93,12 +93,29 @@ object PcStore : AccountState {
         if (seriesId.isBlank()) return
         val c = feedBlockedEntries
         if (c.none { it.first == seriesId }) feedBlockedEntries = c + (seriesId to title)
+        runCatching { com.hongguotv.pad.Api.feedBlockPush("add", seriesId, title) }
     }
     fun unblockFeedSeries(seriesId: String) {
         if (seriesId.isBlank()) return
         feedBlockedEntries = feedBlockedEntries.filter { it.first != seriesId }
+        runCatching { com.hongguotv.pad.Api.feedBlockPush("remove", seriesId) }
     }
-    fun clearFeedBlocked() { feedBlockedEntries = emptyList() }
+    fun clearFeedBlocked() {
+        feedBlockedEntries = emptyList()
+        runCatching { com.hongguotv.pad.Api.feedBlockPush("clear") }
+    }
+    /** 从服务器拉取账号屏蔽清单并并入本地（跨设备同步；阻塞，调用方放 IO）。 */
+    fun syncFeedBlockFromServer() {
+        val remote = runCatching { com.hongguotv.pad.Api.feedBlockGet() }.getOrDefault(emptyList())
+        if (remote.isEmpty()) return
+        val cur = feedBlockedEntries.toMutableList()
+        var changed = false
+        remote.forEach { r ->
+            val sid = r.optString("seriesId")
+            if (sid.isNotBlank() && cur.none { it.first == sid }) { cur.add(sid to r.optString("title")); changed = true }
+        }
+        if (changed) feedBlockedEntries = cur
+    }
 
     var updateBase: String
         get() = str("update_base", "")

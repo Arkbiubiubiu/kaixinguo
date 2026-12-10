@@ -270,17 +270,35 @@ object Store : AccountState {
         if (seriesId.isBlank()) return
         val cur = feedBlockedEntries
         if (cur.none { it.first == seriesId }) feedBlockedEntries = cur + (seriesId to title)
+        runCatching { Api.feedBlockPush("add", seriesId, title) }
     }
 
     /** 解除屏蔽一部剧。 */
     fun unblockFeedSeries(seriesId: String) {
         if (seriesId.isBlank()) return
         feedBlockedEntries = feedBlockedEntries.filter { it.first != seriesId }
+        runCatching { Api.feedBlockPush("remove", seriesId) }
     }
 
     /** 清空全部刷剧屏蔽。 */
     fun clearFeedBlocked() {
         feedBlockedEntries = emptyList()
+        runCatching { Api.feedBlockPush("clear") }
+    }
+
+    /** 从服务器拉取账号屏蔽清单并并入本地（跨设备同步；阻塞，调用方放 IO 线程）。 */
+    fun syncFeedBlockFromServer() {
+        val remote = runCatching { Api.feedBlockGet() }.getOrDefault(emptyList())
+        if (remote.isEmpty()) return
+        val cur = feedBlockedEntries.toMutableList()
+        var changed = false
+        remote.forEach { r ->
+            val sid = r.optString("seriesId")
+            if (sid.isNotBlank() && cur.none { it.first == sid }) {
+                cur.add(sid to r.optString("title")); changed = true
+            }
+        }
+        if (changed) feedBlockedEntries = cur
     }
 
     // ---------------- 连播预取 ----------------

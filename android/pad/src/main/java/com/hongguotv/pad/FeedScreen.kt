@@ -154,6 +154,7 @@ fun FeedScreen(
     var feedMenu by remember { mutableStateOf(false) }
     var picked by remember { mutableStateOf(!isTv) }
     LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) { runCatching { Store.syncFeedBlockFromServer() } }
         if (isTv) {
             val returning = UiMemo.feedReturnKeep && UiMemo.feedCards.isNotEmpty()
             if (returning) picked = true else feedMenu = true

@@ -191,6 +191,24 @@ internal fun SettingsPage() {
                     Text("播放器里改倍速会记住，下次起播继续用。", color = Palette.faint, fontSize = 12.sp)
                 }
                 Spacer(Modifier.height(12.dp))
+                SettingBlock("刷剧屏蔽") {
+                    var blocked by remember { mutableStateOf(PcStore.feedBlockedEntries) }
+                    if (blocked.isEmpty()) {
+                        Text("没有屏蔽任何剧（刷剧里点『不看这部剧』会加到这里）", color = Palette.faint, fontSize = 12.sp)
+                    } else {
+                        Text("已屏蔽 ${blocked.size} 部（只在刷剧里隐藏，搜索/榜单照常能搜到）", color = Palette.faint, fontSize = 12.sp)
+                        Spacer(Modifier.height(8.dp))
+                        blocked.forEach { entry ->
+                            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(entry.second.ifBlank { entry.first }, color = Palette.text, fontSize = 14.sp, maxLines = 1, modifier = Modifier.weight(1f))
+                                OutlineButton("恢复") { PcStore.unblockFeedSeries(entry.first); blocked = PcStore.feedBlockedEntries }
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        OutlineButton("清除全部屏蔽") { PcStore.clearFeedBlocked(); blocked = PcStore.feedBlockedEntries }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
                 // 磁盘占用（旧版 storage 卡）
                 SettingBlock("磁盘占用") {
                     var cacheBump by remember { mutableStateOf(0) }
