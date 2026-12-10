@@ -81,6 +81,25 @@ object PcStore : AccountState {
     }
 
     /** 在线更新源（留空 = 樱花主 + cpolar 自动发现）。自建多入口时可填自己的更新目录。 */
+    // ---- 刷剧屏蔽（只在刷剧里隐藏，不影响搜索/榜单；仅本机存）----
+    var feedBlockedEntries: List<Pair<String, String>>
+        get() = str("feed_blocked", "").split("\n").filter { it.isNotBlank() }.map {
+            val p = it.split("\u0002", limit = 2); p[0] to (p.getOrNull(1) ?: "")
+        }
+        set(v) = put("feed_blocked", v.distinctBy { it.first }.joinToString("\n") { it.first + "\u0002" + it.second })
+    fun isFeedBlocked(seriesId: String): Boolean =
+        seriesId.isNotBlank() && feedBlockedEntries.any { it.first == seriesId }
+    fun blockFeedSeries(seriesId: String, title: String = "") {
+        if (seriesId.isBlank()) return
+        val c = feedBlockedEntries
+        if (c.none { it.first == seriesId }) feedBlockedEntries = c + (seriesId to title)
+    }
+    fun unblockFeedSeries(seriesId: String) {
+        if (seriesId.isBlank()) return
+        feedBlockedEntries = feedBlockedEntries.filter { it.first != seriesId }
+    }
+    fun clearFeedBlocked() { feedBlockedEntries = emptyList() }
+
     var updateBase: String
         get() = str("update_base", "")
         set(v) { put("update_base", v.trim()) }

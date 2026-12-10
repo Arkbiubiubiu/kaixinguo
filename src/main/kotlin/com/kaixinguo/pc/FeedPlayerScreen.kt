@@ -184,7 +184,7 @@ internal fun FeedPlayerPage(onDetail: (String) -> Unit, onComments: (String) -> 
             runCatching { Api.feedOffsetPage(type, "", 0, emptyList()) }.getOrNull()
         }
         if (res != null) {
-            cards = res.cards
+            cards = res.cards.filter { !PcStore.isFeedBlocked(it.seriesId) }
             feedSession = res.sessionId
             feedOffset = res.nextOffset
             hasMore = res.hasMore
@@ -221,7 +221,7 @@ internal fun FeedPlayerPage(onDetail: (String) -> Unit, onComments: (String) -> 
         val res = runCatching { kotlinx.coroutines.withTimeout(9_000) { withContext(Dispatchers.IO) { Api.feedOffsetPage(type, feedSession, feedOffset, seen) } } }.getOrNull()
         val ms = System.currentTimeMillis() - t0
         if (res != null) {
-            val add = res.cards.filter { it.seriesId !in have }
+            val add = res.cards.filter { it.seriesId !in have && !PcStore.isFeedBlocked(it.seriesId) }
             if (add.isNotEmpty()) cards = cards + add
             if (res.sessionId.isNotEmpty()) feedSession = res.sessionId
             if (res.nextOffset > feedOffset) feedOffset = res.nextOffset
@@ -298,19 +298,34 @@ internal fun FeedPlayerPage(onDetail: (String) -> Unit, onComments: (String) -> 
             hint = "检查网络后重试",
             icon = Icons.Filled.PlayArrow,
         )
-        else -> PlayerScreen(
-            seriesId = current.seriesId,
-            startIndex = 1,
-            onBack = { PageMemo.feedReturnKeep = false; UiMode.exitAll(); onExit() },
-            onDetail = { PageMemo.feedReturnKeep = true; onDetail(current.seriesId) },
-            onComments = { PageMemo.feedReturnKeep = true; onComments(current.seriesId) },
-            embedded = true,
-            feedTab = tab,
-            onFeedTab = { PageMemo.feedReturnKeep = false; tab = it; cursor = 0 },
-            onWheelStep = { dir -> wheelStep(dir) },
-            feedIndex = cursor,
-            feedTotal = cards.size,
-        )
+        else -> Box(Modifier.fillMaxSize()) {
+            PlayerScreen(
+                seriesId = current.seriesId,
+                startIndex = 1,
+                onBack = { PageMemo.feedReturnKeep = false; UiMode.exitAll(); onExit() },
+                onDetail = { PageMemo.feedReturnKeep = true; onDetail(current.seriesId) },
+                onComments = { PageMemo.feedReturnKeep = true; onComments(current.seriesId) },
+                embedded = true,
+                feedTab = tab,
+                onFeedTab = { PageMemo.feedReturnKeep = false; tab = it; cursor = 0 },
+                onWheelStep = { dir -> wheelStep(dir) },
+                feedIndex = cursor,
+                feedTotal = cards.size,
+            )
+            // 不看这部剧：屏蔽当前剧并切到下一部（只在刷剧里隐藏，不影响搜索/榜单）
+            OutlineButton(
+                text = "不看这部剧",
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = 12.dp),
+            ) {
+                val c = cards.getOrNull(cursor)
+                if (c != null) {
+                    PcStore.blockFeedSeries(c.seriesId, c.title)
+                    val left = cards.filter { it.seriesId != c.seriesId }
+                    cards = left
+                    cursor = cursor.coerceAtMost((left.size - 1).coerceAtLeast(0))
+                }
+            }
+        }
     }
 }
 
