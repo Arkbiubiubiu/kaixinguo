@@ -249,7 +249,7 @@ internal fun HistoryPage(onOpen: (String) -> Unit, onPlay: (String, Int, Long) -
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 24.dp),
             ) {
-                items(shown) { row ->
+                items(shown, key = { it.optString("seriesId") }) { row ->
                     val seriesId = row.optString("seriesId")
                     HistoryRow(
                         title = row.optString("title"),
@@ -588,7 +588,7 @@ internal fun NoticesList(
         verticalArrangement = Arrangement.spacedBy(10.dp),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 24.dp),
     ) {
-        items(notices.size) { i ->
+        items(notices.size, key = { i -> notices[i].optString("id").ifEmpty { "n$i" } }) { i ->
             val n = notices[i]
             val read = n.optBoolean("read", false)
             Row(

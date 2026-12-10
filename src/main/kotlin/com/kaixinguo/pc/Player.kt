@@ -1563,7 +1563,7 @@ fun PlayerScreen(
                             Modifier.fillMaxSize(),
                             contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 4.dp),
                         ) {
-                            items(commentItems.size) { i ->
+                            items(commentItems.size, key = { i -> commentItems[i].id }) { i ->
                                 val c = commentItems[i]
                                 CommentRow(
                                     c = c,

@@ -1,4 +1,4 @@
-﻿@file:OptIn(
+@file:OptIn(
     androidx.compose.ui.ExperimentalComposeUiApi::class,
     androidx.compose.foundation.layout.ExperimentalLayoutApi::class,
 )
@@ -399,7 +399,7 @@ internal fun RankPage(onOpen: (String) -> Unit, onPlay: (String) -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 24.dp),
             ) {
-                itemsIndexed(list) { index, card ->
+                itemsIndexed(list, key = { _, card -> card.seriesId }) { index, card ->
                     RankRow(index + 1, card, onClick = { onOpen(card.seriesId) }, onPlay = { onPlay(card.seriesId) })
                 }
                 item {
