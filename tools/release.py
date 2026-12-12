@@ -391,7 +391,22 @@ def publish_github(assets):
             andv = ""
         tag = os.environ.get("KXG_RELEASE_TAG") or ("v%s-%s" % (pcv, andv))
         repo = os.environ.get("KXG_GH_REPO", "Arkbiubiubiu/kaixinguo")
-        assets = [f for f in assets if os.path.isfile(f)]
+        import glob as _glob
+        _extra = []
+        if andv:
+            _dd = os.path.join(ROOT, "dist", "android", andv)
+            _extra += _glob.glob(os.path.join(_dd, "*.apk"))
+            for _jn in ("version-tv.json", "version-hgpad.json"):
+                _p = os.path.join(_dd, _jn)
+                if os.path.isfile(_p):
+                    _extra.append(_p)
+        if pcv:
+            _dd = os.path.join(ROOT, "dist", "pc", pcv)
+            _extra += _glob.glob(os.path.join(_dd, "*.msi"))
+            _p = os.path.join(_dd, "version-pc.json")
+            if os.path.isfile(_p):
+                _extra.append(_p)
+        assets = list(dict.fromkeys([f for f in (assets or []) if os.path.isfile(f)] + [f for f in _extra if os.path.isfile(f)]))
         if not assets or shutil.which("gh") is None:
             print("WARN: 跳过 GitHub Release（无资产或未安装 gh）")
             return
