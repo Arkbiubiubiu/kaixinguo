@@ -23,7 +23,9 @@ class RemoteVideo(private val info: PlayInfo) {
 
     private val http = OkHttpClient.Builder()
         .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
+        // 30s→10s：CDN 某次读挂住时，以前要干等满 30 秒才超时（整条流跟着冻 30 秒）。
+        // 缩短后更快触发 retryIo 的重试（250/600/1200ms 退避）把这一块重新拉回来。
+        .readTimeout(10, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .build()
 

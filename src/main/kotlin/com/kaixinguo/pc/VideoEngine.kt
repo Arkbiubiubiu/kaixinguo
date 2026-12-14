@@ -198,6 +198,11 @@ class VideoEngine(private val sourceUrl: String) {
         baseNanos = System.nanoTime()
         positionMs = atMs
         pausedAtMs = atMs
+        // 时钟状态随本次起播重置：lastClockMs 归位到 atMs（否则从大往小 seek 会被旧的钳制值顶住），
+        // 停住检测的「上次看到的值」也清掉重新计。
+        lastClockMs = atMs
+        lastClockSeen = -1L
+        lastClockMoveNanos = System.nanoTime()
         // 先不起「在播」：等视频首帧到了再放行，否则声音先走、时钟先跑，
         // 迟到的视频帧会被 pumpLoop 整段丢掉（画面定住、声音正常）。
         playing = false
@@ -291,16 +296,30 @@ class VideoEngine(private val sourceUrl: String) {
             (System.nanoTime() - baseNanos) / 1_000_000L
         }
         var ms = baseMs + (raw * speed).toLong()
-        // 防卡：音频时钟依赖声卡 longFramePosition，某些声卡/驱动会突然不再前进。
-        // 一旦卡住，进度/画面会被一起冻结。这里兜底：音频时钟比真实挂钟落后超过 1.5 秒时改用挂钟，
-        // 宁可音画轻微不同步，也绝不整屏卡死。
-        runCatching {
-            val wall = baseMs + ((System.nanoTime() - baseNanos) / 1_000_000L * speed).toLong()
-            if (wall - ms > 1500L) { traceAudio("clock 音频时钟卡住(wall=$wall ms=$ms)已切挂钟"); ms = wall }
-        }
+        // 音频时钟 = 唯一主时钟。卡住就如实停住（画面/进度一起停），数据回来从原地接着走。
+        // 绝不再「切挂钟」：挂钟不会停 → 会把卡顿伪装成照常播放，恢复后挂钟已跑远 → 永久音画不同步
+        // （2026-12-15 事故：第2集音频时钟卡 31 秒 → 切挂钟 → 挂钟 59s 音频 18.9s → 差 40.3 秒）。
+        detectAudioStall(line != null, ms)
         if (ms < lastClockMs) ms = lastClockMs
         lastClockMs = ms
         return ms
+    }
+
+    // 音频时钟停住检测：超过 2 秒不动 → 音频管线卡死（典型：CDN 一次读挂到 readTimeout），
+    // 不再干等 30 秒：主动重新起播到当前位置来解卡。每 10 秒最多触发一次。
+    private var lastClockSeen = -1L
+    private var lastClockMoveNanos = 0L
+    private var stallRecoverNanos = 0L
+
+    private fun detectAudioStall(hasLine: Boolean, ms: Long) {
+        val n = System.nanoTime()
+        if (ms != lastClockSeen) { lastClockSeen = ms; lastClockMoveNanos = n; return }
+        if (!hasLine || ms <= 0L) return
+        if (n - lastClockMoveNanos < 2_000_000_000L) return
+        if (n - stallRecoverNanos < 10_000_000_000L) return
+        stallRecoverNanos = n
+        traceAudio("clock 音频时钟停住>2s(ms=$ms) → 主动重新起播")
+        scope.launch { seekTo(ms) }
     }
 
     /**
