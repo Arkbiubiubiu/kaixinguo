@@ -1,6 +1,6 @@
 # 开心果 · 架构世界树
 
-> **维护铁律**：每次改动软件（任何模块 / 参数 / 流程）都必须同步更新本树对应节点，并重跑 `docs/build_tech_tree.py` + `tools/check_tree.py` 并 scp `tech-tree.html` 到 `/srv/hgtv-update/`，保证这棵树永远等于最新、最准。
+> **维护铁律**：每次改动软件（任何模块 / 参数 / 流程）都必须同步更新本树对应节点，并重跑 `docs/build_tech_tree.py` + `tools/check_tree.py` 并 scp `tech-tree.html` 到 `/srv/hgtv-update/`，保证这棵树永远等于最新、最准。**三处同步铁律：每一次更新/动作/修改/优化/发版后，本机工作区 ↔ GitHub（commit+push，HEAD==origin/main）↔ 服务器 /srv/hgtv-update（scp 后回读 sha256）必须是同一份。**
 
 > 基线：2026-11-15
 > PC 1.2.82 · Android 2.2.194（Pad/TV 同一套源码）· 服务端 8080(static/admin)/8082(api)/8081(dual)/9110/9118
@@ -774,9 +774,9 @@ flowchart LR
 | L7 | `I-CLEANUP` | 定时清理 | ark-cleanup(timer 每日04:33) 清 apt/docker/journal/tmp；转码侧 7天/200文件 + 磁盘<8GB 删最旧。 |
 | L7 | `I-BACKUP` | 备份/回滚 | 改前快照 /root/kxg-unify-backup-YYYYMMDD(源文件+二进制)；/var/lib/hgtv-sync 与 /srv/hgtv-update 可整体快照。 |
 | L7 | `I-ARCHIVE` | 归档/数据盘 | srv-hgtv-archive.mount 归档盘；data-redroid.mount 为 oracle redroid 容器数据盘；主盘 nvme 承载 /srv 与 /var/lib/hgtv-sync。 |
-| L7 | `X-GATE-VERSIONS` | 版本一致性门禁 | tools/check_versions.py：源码↔服务器清单↔本机安装；verify_artifacts 校验 abis≥3、manifest sha256 与本地 dist 一致。 |
+| L7 | `X-GATE-VERSIONS` | 版本一致性门禁 | tools/check_versions.py：源码↔服务器清单↔本机安装；verify_artifacts 校验必需 ABI(arm64-v8a+armeabi-v7a)齐全、manifest sha256 与本地 dist 一致。 |
 | L7 | `X-TREE` | 架构树生成/校验 | docs/build_tech_tree.py 由节点/边生成 tech-tree.html；tools/check_tree.py 校验 TECH_TREE.md 节点 id↔html tree-data↔引用文件存在；改完须重跑并 scp 到 /srv/hgtv-update/tech-tree.html。 |
-| L7 | `X-DOC-DISCIPLINE` | 文档与发版纪律 | 【维护铁律】每次改动软件（任何模块/参数/流程）必须同步更新本树对应节点(改 build_tech_tree.py 的 NODES/EDGES 摘要)，随后重跑 docs/build_tech_tree.py + tools/check_tree.py，并 scp tech-tree.html 到 /srv/hgtv-update/，保证树永远等于最新真相。另：AGENTS.md(发版纪律)、docs/TECH_TREE.md(权威清单·§9 版本基线·全量节点索引)、README、REMEDIATION_PLAN；改发版参数/版本须同步 §9。 |
+| L7 | `X-DOC-DISCIPLINE` | 文档与发版纪律 | 【维护铁律】每次改动软件（任何模块/参数/流程）必须同步更新本树对应节点(改 build_tech_tree.py 的 NODES/EDGES 摘要)，随后重跑 docs/build_tech_tree.py + tools/check_tree.py，并 scp tech-tree.html 到 /srv/hgtv-update/，保证树永远等于最新真相。三处同步铁律：每次更新/修改/优化/发版，本机↔GitHub(commit+push)↔服务器必须同一份。另：AGENTS.md(发版纪律)、docs/TECH_TREE.md(权威清单·§9 版本基线·全量节点索引)、README、REMEDIATION_PLAN；改发版参数/版本须同步 §9。 |
 | L1 | `P-NOTICE` | PC 公告 / 强更 | PC 端公告横幅 + 强制更新弹窗：Main.kt 启动后台 NoticeCenter.load()→pick(BuildInfo.CODE, 平台 pc)，普通公告顶部横幅可关(✕)、强更全屏遮罩吞键盘/点击/滚轮不可关(url 非法给「知道了/打开官网」兜底)；侧栏显示未读公告数(PcStore.unreadNoticeCount)。NoticeUi.kt 提供 NoticeBanner/ForceUpdateDialog。 |
 | L1 | `A-NOTICE` | Android 公告 / 强更 | TV/Pad 端公告横幅 + 强制更新：MainActivity 后台 NoticeCenter.load()，TvRoot 里层挂 NoticeLayer()(须在 TvRoot 内层以复用焦点框/LocalIndication，遥控器才看得到焦点)；普通公告顶部横幅可关(✕)、播放/沉浸时隐藏；强更全屏弹窗不可关；platform 按包名(TV/Pad)过滤。 |
 | L2 | `D-NOTICE` | 公告 / 强更 | 三端公告/强更领域编排：加载 C-NOTICE 公告清单，按 平台+客户端版本号+生效时间窗 挑选强更与普通横幅；强更不可关且不把按键漏给下层播放器，横幅可关(仅进程内 dismissed 不持久化)；无公告/拉取失败静默降级、不影响主流程。 |

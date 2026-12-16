@@ -1,5 +1,15 @@
 # 开心果项目工作规则
 
+## 0. 三处同步铁律（最高优先级 · 每一次更新/动作/修改/优化/发版都要做）
+
+任何一次更新、动作、修改、优化、发版，做完必须让**三个地方**是同一份（内容一致、sha256 一致）：
+
+1. **本机**：`D:\kaixinguo-pc` 实际工作区（真正的源文件）。
+2. **GitHub**：`git commit` + `git push origin main`；核对 `git rev-parse HEAD` == `git ls-remote origin refs/heads/main`。
+3. **服务器**：`ark1:/srv/hgtv-update`（线上看板 `/api/admin/tree` 读的 `tech-tree.html` 等）——`scp` 上传后回读 sha256 核对。
+
+**流程：本机改完 → commit＋push → 上传服务器 → 回读核对（sha256 / check_tree.py）。三处不一致 = 没做完，不许报「已完成」。**
+
 ## 1. 改任何功能前，先查架构世界树
 
 权威文件：`docs/TECH_TREE.md`
