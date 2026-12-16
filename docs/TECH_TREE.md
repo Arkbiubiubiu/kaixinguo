@@ -573,7 +573,7 @@ flowchart LR
 ### 6.4 改发版/更新
 
 1. `X-BUILD`：版本号、私有参数、flavor、ABI、签名。
-2. 构建产物：TV/Pad universal + 三个 ABI；PC MSI。
+2. 构建产物：TV/Pad universal + 两个 ABI（arm64-v8a/armeabi-v7a）；PC MSI。
 3. `V-STATIC`：文件、`version-*.json`、sha256、ABI 节点。
 4. `S-WEB`：首页下载卡/清单。
 5. `D-UPDATE`：ABI 选择、下载、校验、安装。
@@ -643,8 +643,8 @@ flowchart LR
 
 ## 9. 版本基线
 
-- PC：`1.2.110`（`build.gradle.kts` 的 `pcVersion`）
-- Android：`2.2.220`（`android/pad/build.gradle.kts` 的 `versionCode=340`）
+- PC：`1.2.162`（`build.gradle.kts` 的 `pcVersion`）
+- Android：`2.2.289`（`android/pad/build.gradle.kts` 的 `versionCode=409`）
 - 服务端：`hgtv-update`（8080）、`dual-server`（8081）、`streamsrv`（9110）、`oroplay`（9118）
 - 公网：小请求走樱花 `dl.fabao.xin:44468`；转码大文件走 CF `tc.fabao.xin`；官网/看板 `hgtv.fabao.xin` / `kxg.fabao.xin`（frp-bar 自签已关、cpolar 已删）
 
@@ -752,8 +752,8 @@ flowchart LR
 | L4 | `X-PC-RESOLVER` | PC 本机取流服务 | 随包 streamsrv.exe 只监听 127.0.0.1:38120；注册匿名设备取直链后作废；启动最多等 4s health；用户自填取流地址时不启动。 |
 | L4 | `X-AN-NOTIFY` | 追更/预约 系统通知 | CoroutineWorker 周期(12h/联网/KEEP)：后台拉起先补 Store.init+App 全局态，未登录 success；调 Store.checkFollowUpdates() 有新增发「追更提醒」；Android13+ 无权限跳过；静默不崩。 |
 | L4 | `X-AN-NET` | 网络安全配置(明文收窄) | res/xml/network_security_config.xml：默认只 HTTPS；仅 localhost/127.0.0.1(本机代理) 与 192.168.1.54(局域网签名/取流/更新) 允许明文；Manifest networkSecurityConfig 取代全局 usesCleartextTraffic。 |
-| L4 | `X-RELEASE` | 发布流水线 | tools/release.py 一条命令：bump→gradle 构建(tv/pad universal+3ABI、pc MSI)→verify_dex→stage→release_manifest 清单→scp+远端 sha 校验→prune_remote(留2版)→publish_github(gh release+写 github-release-tag)→copy_to_desktop。五参校验缺失即失败；私参不打印不入库。 |
-| L4 | `X-MANIFEST` | 发布清单生成 | tools/release_manifest.py 由 APK 目录生成 version-tv/hgpad.json：path/size/sha256 + abis(arm64-v8a/armeabi-v7a/x86_64 各带 path/size/sha256)。 |
+| L4 | `X-RELEASE` | 发布流水线 | tools/release.py 一条命令：bump→gradle 构建(tv/pad universal+2ABI、pc MSI)→verify_dex→stage→release_manifest 清单→scp+远端 sha 校验→prune_remote(留2版)→publish_github(gh release+写 github-release-tag)→copy_to_desktop。五参校验缺失即失败；私参不打印不入库。 |
+| L4 | `X-MANIFEST` | 发布清单生成 | tools/release_manifest.py 由 APK 目录生成 version-tv/hgpad.json：path/size/sha256 + abis(arm64-v8a/armeabi-v7a 各带 path/size/sha256)。 |
 | L4 | `X-PRIVATE-ENV` | 私参文件 release.env | 本地 KEY=VALUE(D:/kaixinguo-backup/private/release.env，不入库)：SIGN_URL/PLAY_BASES/PLAY_TOKEN/UPDATE_BASES/HISTORY_BASE/DEVICE_*；release.py 读取注入构建，不打印不入库。 |
 | L4 | `X-SIGN-KEYSTORE` | 签名 keystore | android/debug.keystore(store/key=android, alias=androiddebugkey)；release 也用此签名保证老设备覆盖升级不被拒；PC 走 Compose MSI。 |
 | L4 | `X-DESKTOP-OUT` | 桌面留包目录「开心果apk」 | ~/Desktop/开心果apk：copy_to_desktop 只放最新 TV/Pad 两个通用包、旧 APK 自动清理。 |
