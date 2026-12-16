@@ -426,6 +426,9 @@ fun PlayerScreen(
                 seamlessHandled = epIndex
                 setEpisodeIndex(epIndex)
                 playing = true
+                // 无缝换集后显式重设倍速：部分机型换集重建视频解码器后不继承 PlaybackParameters，
+                // 会出现视频回 1 倍速、音频仍按原倍速 → 音画不同步（2026-12-16 用户反馈）。
+                player.setPlaybackSpeed(speed)
                 Log.i("nextup", "seamless -> index=$epIndex def=$prevDef->${ready.def}")
                 // 清晰度变了（720↔1080）：不图无缝，重建播放器换一颗干净的解码器。
                 // 这台小米电视的 Amlogic 硬解原地重配输出尺寸久了会整屏绿块
