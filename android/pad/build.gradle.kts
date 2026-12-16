@@ -94,7 +94,7 @@ android {
     packaging {
         resources.excludes += setOf("META-INF/*.kotlin_module", "META-INF/DEPENDENCIES")
     }
-    // 按 CPU 架构拆包：Release 额外产出 arm64-v8a / armeabi-v7a / x86_64 三个小包
+    // 按 CPU 架构拆包：Release 额外产出 arm64-v8a / armeabi-v7a 两个小包
     // （+ 一个 universal 通用包留给老版本客户端和手动安装）。
     // 客户端更新时按 Build.SUPPORTED_ABIS 自动选，用户无感；每个包约 22MB，省一半流量。
     splits {

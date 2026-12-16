@@ -12,8 +12,7 @@
   tv/release/pad-tv-universal-release.apk
   tv/release/pad-tv-arm64-v8a-release.apk
   tv/release/pad-tv-armeabi-v7a-release.apk
-  tv/release/pad-tv-x86_64-release.apk
-  pad/release/ 同样四份
+  pad/release/ 同样三份
 """
 import argparse
 import hashlib

@@ -82,8 +82,12 @@ def verify_artifacts(base):
     except SystemExit:
         return bad
     abis = tv.get("abis") or {}
-    if isinstance(abis, dict) and len(abis) < 3:
-        bad.append("version-tv.json abis 少于3个(%d)，部分机型可能拿不到包" % len(abis))
+    if isinstance(abis, dict):
+        # 2.2.286 起已删 x86_64（仅模拟器用），只保留 arm64-v8a + armeabi-v7a。
+        # 按「必需 ABI 是否齐全」判，不再按数量<3 误报。
+        missing = sorted({"arm64-v8a", "armeabi-v7a"} - set(abis))
+        if missing:
+            bad.append("version-tv.json abis 缺少 %s" % ",".join(missing))
     if isinstance(abis, dict):
         ver = str(tv.get("versionName") or "").strip()
         ddir = os.path.join(ROOT, "dist", "android", ver)
