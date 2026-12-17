@@ -12,12 +12,13 @@
 
 ## 0.5 目录铁律（2026-12-17 用户定 · 最高优先级）
 
-**D 盘上关于「开心果」的东西只允许有一个文件夹：`D:\kaixinguo-pc`。**
+**本机（所有盘）关于「开心果」的东西只允许有一个文件夹：`D:\kaixinguo-pc`。**
+（例外 = Windows 必须的：`%LOCALAPPDATA%\开心果` 安装目录、`%APPDATA%\KaixinguoPC` 数据/日志、桌面 `开心果apk` 交付夹、桌面/开始菜单快捷方式。）
 
 - 所有代码、文档、构建产物、备份、临时文件，一律放它里面（备份在 `backup/`，已 gitignore）。
-- 禁止在 `D:\` 根目录或别处新建任何「开心果」「kaixinguo-xxx」「kxg-xxx」之类的文件夹 / 文件。
-- 任何脚本要写 D 盘，必须写到 `D:\kaixinguo-pc` 里面（不许另开新文件夹）。
-- 每次收尾跑 `python tools/check_dir_hygiene.py` 自检（退出码 0 = D 盘根干净）。
+- 禁止在任何盘（`D:\` 根、`C:\` 根、`C:\Temp`、用户目录…）新建任何「开心果」「kaixinguo-xxx」「kxg-xxx」之类的文件夹 / 文件。
+- 任何脚本要写盘，必须写到 `D:\kaixinguo-pc` 里面（不许另开新文件夹）。
+- 每次收尾跑 `python tools/check_dir_hygiene.py` 自检（退出码 0 = 干净）。
 
 ## 1. 改任何功能前，先查架构世界树
 
