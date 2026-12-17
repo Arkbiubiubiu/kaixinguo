@@ -698,7 +698,7 @@ flowchart LR
 | L3 | `C-STATE` | 全局契约 | loggedIn、cookies、maxHeight、playBases、historyBase、设备身份、历史接口。 |
 | L3 | `C-UI` | 主题 / 组件 | 颜色、字体、卡片、按钮、焦点、布局口径。 |
 | L4 | `X-PC-STORE` | PC 本地库 | 设置、账号、历史、收藏/点赞/追更/预约、缓存统计。 |
-| L4 | `X-PC-ENGINE` | PC 播放引擎 | 启动/控制 ffmpeg 进程、探测、seek、音量、倍速、暂停。2026-12-18：曾试把输出上限 720→1080 → PC 每秒一卡，已回滚 720（保持 outHeight=minOf(720,srcH)）；清晰度标签显示真实像素+码率。 |
+| L4 | `X-PC-ENGINE` | PC 播放引擎 | 启动/控制 ffmpeg 进程、探测、seek、音量、倍速、暂停。2026-12-18：原 rawvideo 管道 1080 只 11 帧/秒→卡（1.2.165 事故）→ 改 MJPEG 压缩帧管道（1080 141KB/帧，78 帧/秒）+ 输出上限 720→1080（1.2.167）；清晰度标签显示真实像素+码率。 |
 | L4 | `X-PC-PREFETCH` | PC 预取 | 预热下一集直链/头部/代理，最多按设置 N 集；**刷剧 warmFeed 预载其他剧第一集**。 |
 | L4 | `X-PC-UPD` | PC 平台服务 | MSI 更新、日志上传、ffmpeg 路径解析。 |
 | L4 | `X-AN-STORE` | Android 本地库 | SharedPreferences：设置、账号、历史、书架、缓存清理。 |

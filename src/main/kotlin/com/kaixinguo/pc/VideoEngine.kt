@@ -30,7 +30,7 @@ import javax.sound.sampled.SourceDataLine
  *
  * 为什么不用 JavaFX MediaView：片源是 HEVC，JavaFX 只解 H.264/AAC。
  * 这里两路 FFmpeg：
- * - 视频 `-f rawvideo -pix_fmt bgra` 出帧，喂给 Skia Bitmap（复用像素内存）
+ * - 视频 `-c:v mjpeg -q:v 1 -f image2pipe` 出压缩帧（2026-12-18 起，原来是 rawvideo），Skia makeFromEncoded 解码
  * - 声音 `-f s16le` 喂 SourceDataLine，**音频播放位置就是主时钟**
  *
  * 起播/切集/拖动 = 带 `-ss` 重启两个进程；暂停 = 停进程记位置。
@@ -112,9 +112,9 @@ class VideoEngine(private val sourceUrl: String) {
     private var volume = 1f
     private var speed = 1f
 
-    // 2026-12-18 试过放宽到 1080：PC 上每秒一卡（1080 帧=4 倍像素，ffmpeg 缩放+位图拷贝扛不住），已回滚 720。
-    private var outHeight = 720
-    private var outWidth = 1280
+    // 2026-12-18：换 MJPEG 管道后把输出上限从 720 提到 1080（原 720 上限是 rawvideo 管道撑不住的历史遗留）。
+    private var outHeight = 1080
+    private var outWidth = 1920
 
     // 16 帧缓冲（约 0.6s）吸收短时网络/解码抖动；原来 6 帧偏小，抖一下就见底卡顿
     private val queue = ArrayBlockingQueue<TimedFrame>(16)
@@ -170,14 +170,14 @@ class VideoEngine(private val sourceUrl: String) {
         val videoLine = text.lineSequence().firstOrNull { it.contains("Video: ") }.orEmpty()
         val size = Regex("(\\d{2,5})x(\\d{2,5})").find(videoLine)?.let {
             it.groupValues[1].toInt() to it.groupValues[2].toInt()
-        } ?: (1280 to 720)
+        } ?: (1920 to 1080)
         val fps = Regex("([\\d.]+) fps").find(videoLine)?.groupValues?.get(1)?.toDoubleOrNull() ?: 25.0
         val hasAudio = text.lineSequence().any { it.contains("Audio: ") }
 
         val srcH = size.second.coerceAtLeast(2)
         val srcW = size.first.coerceAtLeast(2)
-        // 2026-12-18 回滚：曾放宽到 1080 导致每秒一卡，恢复 720（PC 端输出上限维持原样）
-        outHeight = minOf(720, srcH)
+        // 2026-12-18：换 MJPEG 管道后输出上限 720→1080（1080 一帧 141KB，管道+Skia 78 帧/秒）
+        outHeight = minOf(1080, srcH)
         outWidth = (srcW.toDouble() * outHeight / srcH).toInt().let { it - (it % 2) }
 
         val result = Info(srcW, srcH, fps.coerceIn(1.0, 60.0), hasAudio, duration)
@@ -395,24 +395,22 @@ class VideoEngine(private val sourceUrl: String) {
                     }
                 }
             }
-            delay(16)
+            // 2026-12-18：管道传 rawvideo（1080=8.3MB/帧）只能到 ~11 帧/秒 → 卡；
+            // 改传 MJPEG 压缩帧（1080 一帧 141KB）：管道+Skia 解码 78 帧/秒，1080 也够（原片 30 帧/秒）。
+            // 顺带把轮询间隔从 16ms 缩到 4ms（播放时），给 1.25 倍速（要 37.5 帧/秒）留余量。
+            delay(if (playing) 4 else 16)
         }
     }
 
     private var painted = 0L
 
     /**
-     * 画一帧。
-     *
-     * 关键：**每帧直接 makeRaster，不复用同一个 Bitmap**。
-     * 复用 Bitmap + makeFromBitmap 时，Skia 第一次快照后就写时复制了，
-     * 后续 installPixels 不会影响已发出的 Image —— 表现就是「永远停在第一帧、
-     * 声音照常走」。这个坑之前在平板版踩过一次。
+     * 画一帧（bytes 现在是一张 MJPEG 压缩图，Skia 直接解码）。
+     * 2026-12-18：管道传 rawvideo 太慢 → 改传 MJPEG 压缩帧，这里 makeFromEncoded 解码。
      */
-    private fun paint(bytes: ByteArray) {
+    private fun paint(jpeg: ByteArray) {
         runCatching {
-            val info = ImageInfo(outWidth, outHeight, ColorType.BGRA_8888, ColorAlphaType.OPAQUE)
-            frame = Image.makeRaster(info, bytes, outWidth * 4).toComposeImageBitmap()
+            frame = Image.makeFromEncoded(jpeg).toComposeImageBitmap()
             painted++
         }.onFailure { println("[player] 画帧失败: $it") }
     }
@@ -428,7 +426,10 @@ class VideoEngine(private val sourceUrl: String) {
             "-i", sourceUrl,
             "-an",
             "-vf", "scale=$outWidth:$outHeight",
-            "-f", "rawvideo", "-pix_fmt", "bgra",
+            // 2026-12-18：不再 -f rawvideo -pix_fmt bgra（8.3MB/帧 管道只送得动 11 帧/秒），
+            // 改让 ffmpeg 出 MJPEG 压缩帧（q:v 1 最高质量，一帧 141KB），Skia 端 makeFromEncoded 解码。
+            "-c:v", "mjpeg", "-q:v", "1",
+            "-f", "image2pipe",
             "pipe:1",
         )
         videoProc = runCatching {
@@ -440,24 +441,17 @@ class VideoEngine(private val sourceUrl: String) {
 
     private fun readFrames(i: Info) {
         val proc = videoProc ?: return
-        val input = proc.inputStream
-        val frameBytes = outWidth * outHeight * 4
-        val buffer = ByteArray(frameBytes)
+        val input = java.io.BufferedInputStream(proc.inputStream, 1 shl 16)
         var index = 0L
         try {
             while (!stopping) {
-                var read = 0
-                while (read < frameBytes) {
-                    val n = input.read(buffer, read, frameBytes - read)
-                    if (n < 0) {
-                        println("[player] 视频流结束，已读 $index 帧")
-                        return
-                    }
-                    read += n
+                val jpeg = readJpegFrame(input) ?: run {
+                    println("[player] 视频流结束，已读 $index 帧")
+                    return
                 }
                 val at = baseMs + (index * 1000.0 / i.fps).toLong()
                 index++
-                val timed = TimedFrame(at, buffer.copyOf())
+                val timed = TimedFrame(at, jpeg)
                 // 背压：队列满就等播放线程消费，绝不能丢旧帧——
                 // 丢掉旧帧会让队头始终是「未来帧」，画面就永远停在第一帧。
                 while (!queue.offer(timed, 100, TimeUnit.MILLISECONDS)) {
@@ -466,6 +460,26 @@ class VideoEngine(private val sourceUrl: String) {
             }
         } catch (e: Throwable) {
             println("[player] 读帧异常: $e")
+        }
+    }
+
+    /** 从 image2pipe 的 MJPEG 流里读一张完整 JPEG（FF D8 … FF D9）。EOF 返回 null。 */
+    private fun readJpegFrame(input: java.io.InputStream): ByteArray? {
+        val out = java.io.ByteArrayOutputStream(1 shl 18)
+        var prev = -1
+        var inFrame = false
+        while (true) {
+            val b = input.read()
+            if (b < 0) return null
+            if (!inFrame) {
+                if (prev == 0xFF && b == 0xD8) {
+                    out.reset(); out.write(0xFF); out.write(0xD8); inFrame = true; prev = -1; continue
+                }
+            } else {
+                out.write(b)
+                if (prev == 0xFF && b == 0xD9) return out.toByteArray()
+            }
+            prev = b
         }
     }
 
