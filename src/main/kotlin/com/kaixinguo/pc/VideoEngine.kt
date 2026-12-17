@@ -83,6 +83,9 @@ class VideoEngine(private val sourceUrl: String) {
 
     private var lastClockMs = 0L
 
+    /** 起播代号：每次 start() 自增。playFrom 只在代号仍是最新时才允许走到 startAudio。 */
+    private val playSeq = java.util.concurrent.atomic.AtomicLong(0L)
+
     /** 音频诊断日志（写入 kaixinguo-player-trace.log，便于排查“有画面没声音”） */
     private fun traceAudio(msg: String) {
         runCatching {
@@ -188,10 +191,14 @@ class VideoEngine(private val sourceUrl: String) {
 
     fun start(atMs: Long = 0L) {
         userIntendsPlay = true
-        scope.launch { playFrom(atMs.coerceAtLeast(0L)) }
+        // 每次起播发一个「代号」(只认最后一次)：连续两次 seek 会各起一路 playFrom，
+        // 两路都走到 startAudio → 两条声卡线同时响 = 一个画面两个声音（12-17 17:25 事故）。
+        val seq = playSeq.incrementAndGet()
+        scope.launch { playFrom(atMs.coerceAtLeast(0L), seq) }
     }
 
-    private suspend fun playFrom(atMs: Long) {
+    private suspend fun playFrom(atMs: Long, seq: Long) {
+        if (seq != playSeq.get()) return          // 已被更新的一次起播取代 → 本次直接作废
         stopProcesses()
         stopping = false
         baseMs = atMs
@@ -224,11 +231,15 @@ class VideoEngine(private val sourceUrl: String) {
         val t0 = System.currentTimeMillis()
         val deadline = t0 + 20_000
         while (!stopping && queue.isEmpty() &&
-            videoProc?.isAlive == true && System.currentTimeMillis() < deadline
+            videoProc?.isAlive == true && System.currentTimeMillis() < deadline &&
+            seq == playSeq.get()
         ) {
             kotlinx.coroutines.delay(20)
         }
         if (stopping) return
+        // 关键闸门：等首帧这段时间里若又来了新的 seek/起播（代号变了），这次 playFrom 必须作废——
+        // 不设这道闸，两路 playFrom 都会走到 startAudio → 两条声卡线同时响（一个画面两个声音）。
+        if (seq != playSeq.get()) return
         println("[player] 首帧等待 ${System.currentTimeMillis() - t0}ms（队列 ${queue.size}）")
         // 视频和声音从同一时刻起步：baseNanos 重置，声轨时钟也从 0 开始
         baseNanos = System.nanoTime()
