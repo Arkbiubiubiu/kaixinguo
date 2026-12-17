@@ -134,7 +134,7 @@ N = [
     # -- L4 发布/工具链补 --
     dict(id="X-RELEASE", layer="L4", name="发布流水线", summary="tools/release.py 一条命令：bump→gradle 构建(tv/pad universal+2ABI、pc MSI)→verify_dex→stage→release_manifest 清单→scp+远端 sha 校验→prune_remote(留2版)→publish_github(gh release+写 github-release-tag)→copy_to_desktop。五参校验缺失即失败；私参不打印不入库。", files=["tools/release.py"]),
     dict(id="X-MANIFEST", layer="L4", name="发布清单生成", summary="tools/release_manifest.py 由 APK 目录生成 version-tv/hgpad.json：path/size/sha256 + abis(arm64-v8a/armeabi-v7a 各带 path/size/sha256)。", files=["tools/release_manifest.py"]),
-    dict(id="X-PRIVATE-ENV", layer="L4", name="私参文件 release.env", summary="本地 KEY=VALUE(D:/kaixinguo-backup/private/release.env，不入库)：SIGN_URL/PLAY_BASES/PLAY_TOKEN/UPDATE_BASES/HISTORY_BASE/DEVICE_*；release.py 读取注入构建，不打印不入库。", files=["release.env（本地·不入库）"]),
+    dict(id="X-PRIVATE-ENV", layer="L4", name="私参文件 release.env", summary="本地 KEY=VALUE(D:/kaixinguo-pc/backup/private/release.env，不入库)：SIGN_URL/PLAY_BASES/PLAY_TOKEN/UPDATE_BASES/HISTORY_BASE/DEVICE_*；release.py 读取注入构建，不打印不入库。", files=["release.env（本地·不入库）"]),
     dict(id="X-SIGN-KEYSTORE", layer="L4", name="签名 keystore", summary="android/debug.keystore(store/key=android, alias=androiddebugkey)；release 也用此签名保证老设备覆盖升级不被拒；PC 走 Compose MSI。", files=["android/debug.keystore"]),
     dict(id="X-DESKTOP-OUT", layer="L4", name="桌面留包目录「开心果apk」", summary="~/Desktop/开心果apk：copy_to_desktop 只放最新 TV/Pad 两个通用包、旧 APK 自动清理。", files=["Desktop/开心果apk"]),
     # -- L5/L6 服务端补 --

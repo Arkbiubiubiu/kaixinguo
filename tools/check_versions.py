@@ -28,7 +28,7 @@ import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_BASE = os.environ.get("KXG_BASE", "http://192.168.1.54:8080")
-INSTALL_DIR = r"D:\Kaixinguo"
+INSTALL_DIR = os.path.join(os.environ.get("LOCALAPPDATA", ""), "开心果")
 
 
 def die(msg):
@@ -113,7 +113,7 @@ def installed_pc_version():
         return None
     ps = (
         "$app=-join([char]0x5F00,[char]0x5FC3,[char]0x679C);"
-        "$p=Join-Path (Join-Path 'D:\\Kaixinguo' $app) ($app+'.exe');"
+        "$p=Join-Path (Join-Path $env:LOCALAPPDATA $app) ($app+'.exe');"
         "if (Test-Path $p) { (Get-Item $p).VersionInfo.ProductVersion } else { '' }"
     )
     try:

@@ -55,3 +55,6 @@ tools/__pycache__/
 **/__pycache__/
 docs/qa/
 tools/_ref/
+
+# 本地备份（私参+服务器备份，含密钥，绝不入库）
+/backup/

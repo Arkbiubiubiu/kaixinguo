@@ -17,7 +17,7 @@
   python tools/release.py pc --bump --notes "..."
 
 私参从本地文件读取（不入库）：
-  默认 D:/kaixinguo-backup/private/release.env，可用 --env 指定。
+  默认 D:/kaixinguo-pc/backup/private/release.env，可用 --env 指定。
   格式每行 KEY=VALUE：
     SIGN_URL=...
     PLAY_BASES=...
@@ -64,7 +64,7 @@ GRADLE_PC = os.environ.get("KXG_GRADLE_PC") or "D:/AndroidDev/gradle-8.7/bin/gra
 SERVER = os.environ.get("KXG_RELEASE_SERVER") or "root@192.168.1.54"
 SERVER_DIR = "/srv/hgtv-update"
 DESKTOP_APK = os.path.join(os.path.expanduser("~"), "Desktop", "开心果apk")
-DEFAULT_ENV = os.environ.get("KXG_RELEASE_ENV") or "D:/kaixinguo-backup/private/release.env"
+DEFAULT_ENV = os.environ.get("KXG_RELEASE_ENV") or "D:/kaixinguo-pc/backup/private/release.env"
 PAIR_BASE_DEFAULT = os.environ.get("KXG_PAIR_BASE") or "https://dl.fabao.xin:44468"
 WEB_BASE = os.environ.get("KXG_WEB_BASE") or "https://kxg.fabao.xin"
 MANIFEST_BASE = os.environ.get("KXG_BASE") or "http://192.168.1.54:8080"
