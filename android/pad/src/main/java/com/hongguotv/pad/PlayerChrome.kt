@@ -109,6 +109,7 @@ fun PlayerChrome(
     speed: Float,
     definitions: List<Int>,
     definition: Int,
+    kbps: Int = 0,
     episodes: List<Episode>,
     index: Int,
     danmakuOn: Boolean,
@@ -279,9 +280,9 @@ fun PlayerChrome(
                         fontSize = if (isTv) 15.sp else 12.sp,
                         onClick = { onMenu(toggle(menu, PlayerMenu.Speed)) },
                     ) { c -> GaugeGlyph(c) }
-                    // 清晰度：用户不可选，永远自动最高档；这里只**只读显示**当前档位（如 1080P）
+                    // 清晰度：用户不可选，永远自动最高档；这里只**只读显示**当前档位（如 1080P · 743kbps）
                     Text(
-                        if (definition > 0) "${definition}P" else "自动",
+                        if (definition > 0) (if (kbps > 0) "${definition}P · ${kbps}kbps" else "${definition}P") else "自动",
                         style = barText,
                         modifier = Modifier.padding(horizontal = 8.dp),
                     )

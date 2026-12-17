@@ -1381,10 +1381,18 @@ fun PlayerScreen(
                 Box(Modifier.onGloballyPositioned { val p = it.positionInWindow(); val c = androidx.compose.ui.unit.IntOffset((p.x + it.size.width / 2).toInt(), (p.y + it.size.height / 2).toInt()); btnPos["speed"] = c; btnCenter["speed"] = c }) {
                     SpeedButton(speed, popup == "speed") { popup = if (popup == "speed") null else "speed" }
                 }
-                // 清晰度：只读显示当前实际档位（不给用户手动选）
+                // 清晰度：只读显示当前实际画面（2026-12-18 起显示真实像素+码率，虚标时标出来）
+                val qInfo = engine?.info
+                val qTier = tiers.maxByOrNull { it.size }
+                val qKbps = if (qInfo != null && qInfo.durationMs > 0 && (qTier?.size ?: 0L) > 0) ((qTier?.size ?: 0L) * 8 / qInfo.durationMs).toInt() else 0
+                val qLabel = if (qInfo != null && qInfo.height > 0) {
+                    val real = if (qKbps > 0) "${qInfo.width}×${qInfo.height} · ${qKbps}kbps" else "${qInfo.width}×${qInfo.height}"
+                    val dn = qTier?.definition.orEmpty()
+                    if (dn.isNotEmpty() && dn != "${minOf(qInfo.width, qInfo.height)}p") "$real（标$dn）" else real
+                } else "自动"
                 CtrlText(
                     Icons.Filled.PersonalVideo,
-                    (engine?.info?.height ?: 0).let { if (it > 0) "${it}P" else "自动" },
+                    qLabel,
                     onClick = {},
                 )
                 Box(Modifier.onGloballyPositioned { val p = it.positionInWindow(); btnPos["episodes"] = androidx.compose.ui.unit.IntOffset((p.x + it.size.width).toInt(), p.y.toInt()); btnCenter["episodes"] = androidx.compose.ui.unit.IntOffset((p.x + it.size.width / 2).toInt(), (p.y + it.size.height / 2).toInt()) }) {

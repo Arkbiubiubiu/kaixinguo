@@ -1594,6 +1594,10 @@ fun PlayerScreen(
         }
 
         // 控制台（与 Windows 版同一套：细进度条 + 图标行 + 右侧功能组）
+        val curKbps = run {
+            val b = ps.tiers.maxByOrNull { it.size }?.size ?: 0L
+            if (ps.duration > 0 && b > 0) (b * 8 / ps.duration).toInt() else 0
+        }
         PlayerChrome(
             menu = ui.menu,
             // ↑ 只亮控制条（不抢焦点，左右键照常快进）；↓ 进来时才把焦点交给按钮行
@@ -1613,6 +1617,7 @@ fun PlayerScreen(
             speed = speed,
             definitions = ps.tiers.filter { it.playable }.map { it.height },
             definition = ps.curDef,
+            kbps = curKbps,
             episodes = episodes,
             index = index,
             danmakuOn = dmOn,

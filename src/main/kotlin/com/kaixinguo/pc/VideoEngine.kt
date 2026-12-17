@@ -112,6 +112,7 @@ class VideoEngine(private val sourceUrl: String) {
     private var volume = 1f
     private var speed = 1f
 
+    // 2026-12-18 试过放宽到 1080：PC 上每秒一卡（1080 帧=4 倍像素，ffmpeg 缩放+位图拷贝扛不住），已回滚 720。
     private var outHeight = 720
     private var outWidth = 1280
 
@@ -175,6 +176,7 @@ class VideoEngine(private val sourceUrl: String) {
 
         val srcH = size.second.coerceAtLeast(2)
         val srcW = size.first.coerceAtLeast(2)
+        // 2026-12-18 回滚：曾放宽到 1080 导致每秒一卡，恢复 720（PC 端输出上限维持原样）
         outHeight = minOf(720, srcH)
         outWidth = (srcW.toDouble() * outHeight / srcH).toInt().let { it - (it % 2) }
 
