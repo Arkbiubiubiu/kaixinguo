@@ -377,6 +377,36 @@ def prune_remote(keep=2):
         print("WARN: 远端旧包清理异常（不影响本次发布）：", exc)
 
 
+def prune_local(keep=1):
+    """发版后清掉本机 dist/<平台>/<旧版本>/ 的旧产物目录（每端只留最新 N 版）。
+    服务器有最新 2 版 + 数据盘归档、GitHub Releases 有全量历史版本，本机不需要留历史包
+    （此前从无本机清理，dist 曾攒到 32GB）。失败只告警，不影响本次发版结果。"""
+    try:
+        import shutil
+        base = os.path.join(ROOT, "dist")
+        removed = 0
+        for sub in ("android", "pc"):
+            d = os.path.join(base, sub)
+            if not os.path.isdir(d):
+                continue
+            vers = [n for n in os.listdir(d) if os.path.isdir(os.path.join(d, n))]
+
+            def vkey(v):
+                try:
+                    return tuple(int(x) for x in v.split("."))
+                except Exception:
+                    return (0,)
+
+            vers.sort(key=vkey)
+            for v in (vers[:-keep] if len(vers) > keep else []):
+                shutil.rmtree(os.path.join(d, v), ignore_errors=True)
+                removed += 1
+        if removed:
+            print("本机旧产物清理：删除了 %d 个旧版本目录（每端保留最新 %d 版）" % (removed, keep))
+    except Exception as exc:
+        print("WARN: 本机旧产物清理异常（不影响本次发布）：", exc)
+
+
 def publish_github(assets):
     """发版后把产物同步到 GitHub Release 并更新服务器 github-release-tag。
     尽力而为：失败只告警，不影响本地/服务器发布（服务器清单已上传即可供更新器使用）。"""
@@ -617,6 +647,7 @@ def cmd_android(a):
         upload(files, manifests)
         with timed("prune"):
             prune_remote()
+        prune_local()
         publish_github(list(files.values()) + manifests)
         update_notice_nonlatest("android", code)
         _pcv = read_version_pc()[0]
@@ -652,6 +683,7 @@ def cmd_pc(a):
         upload(files, manifests)
         with timed("prune"):
             prune_remote()
+        prune_local()
         publish_github(list(files.values()) + manifests)
         update_notice_nonlatest("pc", code)
         _andv = read_version_android()[0]
