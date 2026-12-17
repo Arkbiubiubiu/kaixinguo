@@ -214,7 +214,7 @@ fun SettingsScreen() {
                         Text("画质增强", color = TextMain, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            "在现有清晰度上让画面更显清楚：轻锐化 + 对比度 5% + 饱和度 5%。个别电视吃力会自动关闭。",
+                            "在现有清晰度上让画面更显清楚：对比度 5% + 饱和度 5%（纯调色，不做锐化）。个别电视吃力会自动关闭。",
                             color = TextDim, fontSize = 13.sp,
                         )
                         Spacer(Modifier.height(8.dp))

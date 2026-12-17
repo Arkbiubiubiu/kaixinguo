@@ -86,7 +86,7 @@ object Store : AccountState {
         get() = p().getFloat("speed", 1.0f)
         set(v) = p().edit().putFloat("speed", v).apply()
 
-    /** 2026-12-18 画质增强（GPU 轻锐化+对比度+饱和度）：默认开；吃力会自动关。 */
+    /** 2026-12-18 画质增强（轻量版：对比度+饱和度，无锐化）：默认开；吃力会自动关。 */
     var qualityBoost: Boolean
         get() = p().getBoolean("quality_boost", true)
         set(v) = p().edit().putBoolean("quality_boost", v).apply()

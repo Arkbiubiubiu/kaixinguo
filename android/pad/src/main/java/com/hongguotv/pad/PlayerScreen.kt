@@ -323,7 +323,7 @@ fun PlayerScreen(
         ExoPlayer.Builder(context, renderers).setLoadControl(load).build()
             .apply {
                 playWhenReady = true
-                // 2026-12-18 画质增强：GPU 轻锐化+对比度+饱和度；默认开，掉帧多会自动关
+                // 2026-12-18 画质增强（轻量版）：对比度+饱和度；默认开，掉帧多会自动关
                 if (Store.qualityBoost) runCatching { setVideoEffects(qualityEffects()) }
                 runCatching { attachQualityGuard(this, context) }
             }
