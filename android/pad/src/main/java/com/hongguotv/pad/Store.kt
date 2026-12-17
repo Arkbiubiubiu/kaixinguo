@@ -86,11 +86,6 @@ object Store : AccountState {
         get() = p().getFloat("speed", 1.0f)
         set(v) = p().edit().putFloat("speed", v).apply()
 
-    /** 2026-12-18 画质增强（轻量版：对比度+饱和度，无锐化）：默认开；吃力会自动关。 */
-    var qualityBoost: Boolean
-        get() = p().getBoolean("quality_boost", true)
-        set(v) = p().edit().putBoolean("quality_boost", v).apply()
-
     // ---------------- 追更未读角标（与 PC 同语义） ----------------
 
     /** 未读更新数：进「追更」页清零，每轮检查有新集就累加。 */

@@ -203,29 +203,6 @@ fun SettingsScreen() {
                 }
             }
             item {
-                var qb by remember { mutableStateOf(Store.qualityBoost) }
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .background(Panel, RoundedCornerShape(12.dp))
-                        .padding(16.dp),
-                ) {
-                    Column {
-                        Text("画质增强", color = TextMain, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            "在现有清晰度上让画面更显清楚：对比度 5% + 饱和度 5%（纯调色，不做锐化）。个别电视吃力会自动关闭。",
-                            color = TextDim, fontSize = 13.sp,
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TvChip("开", selected = qb) { qb = true; Store.qualityBoost = true }
-                            TvChip("关", selected = !qb) { qb = false; Store.qualityBoost = false }
-                        }
-                    }
-                }
-            }
-            item {
                 // 存储：安卓这边视频是边下边播、不落盘，真正占地方的是封面图缓存
                 var cacheText by remember { mutableStateOf("计算中…") }
                 var cleared by remember { mutableStateOf<String?>(null) }

@@ -13,9 +13,9 @@ android {
         targetSdk = 36
         // 发版流水线 tools/release.py 可用 -PversionCode/-PversionName 覆盖；
         // 不带参数时保持源码里的版本（AGENTS.md 的“版本唯一来源”仍然成立）。
-        versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 411
+        versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 412
         versionName = (project.findProperty("versionName") as String?)?.trim()
-            ?.takeIf { it.isNotEmpty() } ?: "2.2.291"
+            ?.takeIf { it.isNotEmpty() } ?: "2.2.292"
         // 瘦身：移除 x86_64（仅模拟器/PCharmony 用，真机 arm 不用）；保留 arm64(现代)+v7a(老设备)
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
 
@@ -129,7 +129,6 @@ dependencies {
     implementation("androidx.media3:media3-ui:1.4.1")
     implementation("androidx.media3:media3-extractor:1.4.1")
     implementation("androidx.media3:media3-common:1.4.1")
-    implementation("androidx.media3:media3-effect:1.4.1")
 
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
