@@ -86,6 +86,9 @@ class VideoEngine(private val sourceUrl: String) {
     /** 起播代号：每次 start() 自增。playFrom 只在代号仍是最新时才允许走到 startAudio。 */
     private val playSeq = java.util.concurrent.atomic.AtomicLong(0L)
 
+    /** 声卡代号：每次 startAudio() 自增。旧声卡线程发现代号变了就自己退出，绝不两条线同时响。 */
+    private val audioSeq = java.util.concurrent.atomic.AtomicLong(0L)
+
     /** 音频诊断日志（写入 kaixinguo-player-trace.log，便于排查“有画面没声音”） */
     private fun traceAudio(msg: String) {
         runCatching {
@@ -494,9 +497,11 @@ class VideoEngine(private val sourceUrl: String) {
                 .start()
         }.getOrNull() ?: run { traceAudio("startAudio 音频进程启动失败(exe/命令)"); return }
         audioProc = proc
+        val gen = audioSeq.incrementAndGet()
         traceAudio("startAudio 启动 at=${atMs}ms pid=${runCatching { proc.pid() }.getOrNull()}")
 
         audioThread = Thread {
+            if (gen != audioSeq.get()) return@Thread   // 已被更新的 startAudio 取代
             val fmt = AudioFormat(48_000f, 16, 2, true, false)
             val line = runCatching {
                 AudioSystem.getLine(DataLine.Info(SourceDataLine::class.java, fmt)) as SourceDataLine
@@ -513,7 +518,7 @@ class VideoEngine(private val sourceUrl: String) {
             var anyData = false
             var failStreak = 0
             try {
-                while (!stopping) {
+                while (!stopping && gen == audioSeq.get()) {
                     val n = try { proc.inputStream.read(buf) }
                             catch (e: Throwable) { traceAudio("音频读取异常: ${e.message}"); break }
                     if (n < 0) { traceAudio("音频流EOF(读到${total}字节,有数据=${anyData})"); break }
