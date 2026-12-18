@@ -3723,11 +3723,17 @@ object Api {
         val j = JSONObject(text)
         val cookies = j.optString("cookies")
         if (cookies.isBlank()) error(j.optString("error").ifEmpty { "该匹配码还没有绑定登录态" })
+        val prevUid = App.state.accountUid
+        val newUid = j.optString("user_id").ifBlank { j.optString("uid") }.ifBlank { j.optString("sec_uid") }
         App.state.accountCookies = cookies
-        App.state.accountUid = j.optString("user_id").ifBlank { j.optString("uid") }.ifBlank { j.optString("sec_uid") }
+        App.state.accountUid = newUid
         App.state.accountName = pickNickname(j)
         App.state.accountSyncedAt = System.currentTimeMillis()
         App.state.accountSource = "pair"
+        // 2026-12-18：换账号（uid 变了）→ 清掉上一账号遗留的本机历史，避免两个账号的历史混在一起
+        if (prevUid.isNotBlank() && newUid.isNotBlank() && prevUid != newUid) {
+            runCatching { App.state.clearHistory() }
+        }
         return PairResult(App.state.accountName, j.optString("code").ifBlank { code }, App.state.accountUid)
     }
 
@@ -3749,10 +3755,14 @@ object Api {
         val name = pickNickname(o)
         val same = uid.isNotEmpty() && uid == App.state.accountUid
         if (!App.state.loggedIn || same || force) {
+            val prevUid = App.state.accountUid
             App.state.accountCookies = cookies
             App.state.accountUid = uid
             App.state.accountName = name
             App.state.accountSyncedAt = System.currentTimeMillis()
+            if (prevUid.isNotBlank() && uid.isNotBlank() && prevUid != uid) {
+                runCatching { App.state.clearHistory() }
+            }
         }
         return name
     }

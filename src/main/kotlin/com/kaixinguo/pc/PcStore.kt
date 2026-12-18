@@ -424,7 +424,7 @@ object PcStore : AccountState {
 
     fun removeHistory(seriesId: String) = PcHistoryStore.removeHistory(seriesId)
 
-    fun clearHistory() = PcHistoryStore.clearHistory()
+    override fun clearHistory() = PcHistoryStore.clearHistory()
 
 
     fun toggle(key: String, seriesId: String): Boolean {

@@ -27,6 +27,9 @@ interface AccountState {
     fun history(): List<JSONObject>
     fun mergeHistory(remote: List<JSONObject>): List<JSONObject>
     fun updateHistoryCover(seriesId: String, cover: String)
+
+    /** 2026-12-18 换账号：清掉本机上一账号遗留的本地历史（防串号）。 */
+    fun clearHistory()
 }
 
 /** 全局装配点：启动时把各端实现挂上来。 */

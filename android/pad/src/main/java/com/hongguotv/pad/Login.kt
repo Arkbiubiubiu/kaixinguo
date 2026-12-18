@@ -293,6 +293,7 @@ object LoginApi {
     }
 
     private fun saveAccount(cookies: String, name: String, uid: String) {
+        val prevUid = Store.accountUid
         Store.accountCookies = cookies
         Store.accountName = name
         Store.accountUid = uid
@@ -300,6 +301,11 @@ object LoginApi {
         Store.accountSource = "local"
         Store.accountSyncedAt = System.currentTimeMillis()
         Store.loginCsrf = ""
+        // 2026-12-18：换账号（uid 变了）→ 清掉上一账号遗留的本机历史，避免串号（与 PC saveAccount 同口径）
+        if (prevUid.isNotBlank() && uid.isNotBlank() && prevUid != uid) {
+            runCatching { HistoryStore.clearHistory() }
+            runCatching { Api.resetHistVerCache() }
+        }
     }
 
     private fun call(path: String, pairs: List<Pair<String, String>>, cookie: String, query: JSONArray): Api.RawResp =

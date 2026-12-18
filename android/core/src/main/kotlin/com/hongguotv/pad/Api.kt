@@ -2405,6 +2405,12 @@ object Api {
     private var histVerCache: String = ""
     private var histPending: JSONObject? = null
 
+    /** 2026-12-18 换账号后把「历史增量版本号」清掉，否则新账号第一次拉历史可能沿用旧账号的 ver。 */
+    fun resetHistVerCache() {
+        histVerCache = ""
+        histPending = null
+    }
+
     /** 增量上报一条观看历史：只发"哪部剧/第几集/第几秒"一条，去封面、light 不回全量。实时且省流量。 */
     fun historyPostOne(seriesId: String, title: String, episode: Int, total: Int, positionMs: Long) {
         if (!App.state.loggedIn || seriesId.isEmpty() || episode <= 0 || positionMs <= 0L) return
@@ -3820,11 +3826,18 @@ object Api {
         val j = JSONObject(text)
         val cookies = j.optString("cookies")
         if (cookies.isBlank()) error(j.optString("error").ifEmpty { "该匹配码还没有绑定登录态" })
+        val prevUid = App.state.accountUid
+        val newUid = j.optString("user_id").ifBlank { j.optString("uid") }.ifBlank { j.optString("sec_uid") }
         App.state.accountCookies = cookies
-        App.state.accountUid = j.optString("user_id").ifBlank { j.optString("uid") }.ifBlank { j.optString("sec_uid") }
+        App.state.accountUid = newUid
         App.state.accountName = pickNickname(j)
         App.state.accountSyncedAt = System.currentTimeMillis()
         App.state.accountSource = "pair"
+        // 2026-12-18：换账号（uid 变了）→ 清掉上一账号遗留的本机历史，避免两个账号的历史混在一起
+        if (prevUid.isNotBlank() && newUid.isNotBlank() && prevUid != newUid) {
+            runCatching { App.state.clearHistory() }
+            resetHistVerCache()
+        }
         return PairResult(App.state.accountName, j.optString("code").ifBlank { code }, App.state.accountUid)
     }
 
@@ -3838,10 +3851,15 @@ object Api {
         val name = pickNickname(o)
         val same = uid.isNotEmpty() && uid == App.state.accountUid
         if (!App.state.loggedIn || same || force) {
+            val prevUid = App.state.accountUid
             App.state.accountCookies = cookies
             App.state.accountUid = uid
             App.state.accountName = name
             App.state.accountSyncedAt = System.currentTimeMillis()
+            if (prevUid.isNotBlank() && uid.isNotBlank() && prevUid != uid) {
+                runCatching { App.state.clearHistory() }
+                resetHistVerCache()
+            }
         }
         return name
     }

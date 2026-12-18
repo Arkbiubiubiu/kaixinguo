@@ -213,6 +213,9 @@ object Store : AccountState {
             .remove("pair_uid").remove("pair_name").remove("pair_code")
             .apply()
         clearShelfCards()
+        // 2026-12-18：退出/换账号必须清掉上一账号的本机历史与历史版本缓存，否则新账号历史会跟旧的混在一起
+        runCatching { HistoryStore.clearHistory() }
+        runCatching { Api.resetHistVerCache() }
     }
 
     // ---------------- 搜索历史 ----------------
@@ -398,7 +401,7 @@ object Store : AccountState {
 
     override fun mergeHistory(remote: List<JSONObject>): List<JSONObject> = HistoryStore.mergeHistory(remote)
 
-    fun clearHistory() = HistoryStore.clearHistory()
+    override fun clearHistory() = HistoryStore.clearHistory()
 
     override fun updateHistoryCover(seriesId: String, cover: String) =
         HistoryStore.updateHistoryCover(seriesId, cover)
