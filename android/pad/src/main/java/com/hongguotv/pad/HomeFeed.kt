@@ -75,6 +75,7 @@ import kotlinx.coroutines.runInterruptible
 private const val HOME_DISCOVERY_SHELF = "继续发现"
 private val HOME_CARD_WIDTH = 176.dp
 private val HOME_CARD_HEIGHT = 296.dp
+private val HERO_HOT_RE = Regex("\\d+(?:\\.\\d+)?[万亿]?")
 
 fun preferredHomeTab(): HomeTab =
     UiMemo.homeTabName.takeIf { it.isNotEmpty() }
@@ -108,6 +109,27 @@ private fun homeMetaLine(card: SeriesCard): String {
     }
 }
 
+private fun heroSummary(card: SeriesCard): SeriesDetail {
+    val hot = HERO_HOT_RE.find(card.playText)?.value.orEmpty()
+    val status = card.statusText.orEmpty().takeUnless { it.toIntOrNull() != null }
+    val subtitles = listOfNotNull(
+        card.updateText?.takeIf { it.isNotBlank() },
+        status?.takeIf { it.isNotBlank() },
+    ).distinct()
+    return SeriesDetail(
+        seriesId = card.seriesId,
+        title = card.title,
+        intro = card.desc.orEmpty(),
+        cover = card.cover,
+        episodeCount = card.episodeCount,
+        score = card.score,
+        tags = card.tags,
+        contentType = card.contentType,
+        hotScore = hot,
+        subTitles = subtitles,
+    )
+}
+
 @Composable
 fun HomeScreen(onOpen: (SeriesCard) -> Unit) {
     var tab by remember { mutableStateOf(preferredHomeTab()) }
@@ -132,36 +154,35 @@ fun HomeScreen(onOpen: (SeriesCard) -> Unit) {
     var heroScoreCount by remember { mutableStateOf(0) }
     val isTv = Store.appContext.packageName.endsWith("nativeapp")
 
+    fun selectHero(card: SeriesCard?) {
+        val sameSeries = heroCard?.seriesId == card?.seriesId
+        heroCard = card
+        heroDetail = card?.let(::heroSummary)
+        if (!sameSeries) {
+            heroScore = card?.score.orEmpty()
+            heroScoreCount = 0
+        }
+    }
+
     fun stepHero(dir: Int) {
         if (cards.isEmpty()) return
         val cur = cards.indexOfFirst { it.seriesId == heroCard?.seriesId }.coerceAtLeast(0)
-        heroCard = cards[(cur + dir + cards.size) % cards.size]
+        selectHero(cards[(cur + dir + cards.size) % cards.size])
     }
 
     LaunchedEffect(heroCard?.seriesId) {
-        val id = heroCard?.seriesId
+        val card = heroCard
+        val id = card?.seriesId
         if (!id.isNullOrEmpty()) UiMemo.homeHeroId = id
-        heroDetail = null
-        heroScore = ""
-        heroScoreCount = 0
+        selectHero(card)
         if (id.isNullOrEmpty()) return@LaunchedEffect
         delay(300)
-        coroutineScope {
-            launch {
-                val detail = runInterruptible(Dispatchers.IO) {
-                    runCatching { Api.ensureDetailCurrent(id) }.getOrNull()
-                }
-                if (heroCard?.seriesId == id) heroDetail = detail
-            }
-            launch {
-                val page = runInterruptible(Dispatchers.IO) {
-                    runCatching { Api.reviews(id, 1) }.getOrNull()
-                }
-                if (heroCard?.seriesId == id) {
-                    heroScore = page?.score.orEmpty()
-                    heroScoreCount = page?.scoreCount ?: 0
-                }
-            }
+        val page = runInterruptible(Dispatchers.IO) {
+            runCatching { Api.reviews(id, 1) }.getOrNull()
+        }
+        if (heroCard?.seriesId == id) {
+            heroScore = page?.score.orEmpty().ifEmpty { card?.score.orEmpty() }
+            heroScoreCount = page?.scoreCount ?: 0
         }
     }
 
@@ -269,12 +290,18 @@ fun HomeScreen(onOpen: (SeriesCard) -> Unit) {
                     hasMore = current.hasMore
                     if (!firstCommitted) {
                         firstCommitted = true
-                        heroCard = merged.firstOrNull { it.seriesId == anchorHeroId } ?: merged.first()
+                        selectHero(merged.firstOrNull { it.seriesId == anchorHeroId } ?: merged.first())
                         loading = false
                         Log.d(
                             "FreshHome",
                             "first fresh tab=${tab.tabType} cards=${merged.size} age=${current.dataAgeSec}s " +
                                 "elapsed=${System.currentTimeMillis() - startedAt}ms",
+                        )
+                        FreshDisplayAudit.log(
+                            tag = "home-${tab.tabType}",
+                            responseIds = current.cards.map { it.seriesId },
+                            displayedIds = merged.map { it.seriesId },
+                            ageSec = current.dataAgeSec,
                         )
                         FreshHomeBootstrap.markFirstFresh()
                     }
@@ -497,7 +524,7 @@ fun HomeScreen(onOpen: (SeriesCard) -> Unit) {
                                 rowItems(shelf.cards, key = { it.seriesId }) { card ->
                                     HomeShelfCard(
                                         card = card,
-                                        onFocus = { heroCard = card },
+                                        onFocus = { selectHero(card) },
                                         onClick = { onOpen(card) },
                                     )
                                 }

@@ -806,53 +806,58 @@ fun PlayerScreen(
         Log.i("nextup", "PLAY miss index=$index startIndex=$startIndex startMs=$startMs keepAt=$keepAt vid=${ep.vid.takeLast(8)}")
         var created: Pair<RemoteVideo, StreamProxy>? = null
         try {
+            // 刷剧：当前这一部如果已经在本次活跃窗口里预载好，直接接管；
+            // 正在实际预载就等同一任务，超时会取消它，避免随后正常取流和它重复抢带宽。
+            // FeedPreload 只准备每部剧的第一集；连播到后续集时不能误用第一集的代理。
+            val pre = if (feed && index == 1) FeedPreload.takeOrAwait(seriesId) else null
             // 档位表一次拿全（含直链/编码），切清晰度直接用表里的地址，不再请求上游
-            var ts = withContext(Dispatchers.IO) {
-                runCatching { PlaybackApi.tiers(ep.vid, priority = true) }.getOrDefault(emptyList())
-            }
-            // 全 VVC 集：服务端先转码才有档位。**转码期间不是错误**——显示"转码中"并自动
-            // 轮询 job / 退避重取（3s→5s→10s），就绪后自动起播，全程无需用户操作；
-            // 只有多轮仍拿不到才视为真失败（交给外层错误态，文案区分转码/网络/无源）。
-            var rounds = 0
-            var sawTranscode = false
-            while (ts.isEmpty() && rounds < 6) {
-                val job = PlaybackApi.pendingJob(ep.vid)
-                if (job != null) {
-                    sawTranscode = true
-                    ps.preparing = true
-                    ps.showSpinner = true
-                    prepareNote = "片源正在转码，请稍候…（首次播放可能要几十秒）"
-                    val done = withContext(Dispatchers.IO) { PlaybackApi.awaitTranscode(job, 25_000L) }
-                    PlaybackApi.clearPendingJob(ep.vid)
-                    if (done) {
+            var ts = pre?.tiers ?: emptyList()
+            if (pre == null) {
+                ts = withContext(Dispatchers.IO) {
+                    runCatching { PlaybackApi.tiers(ep.vid, priority = true) }.getOrDefault(emptyList())
+                }
+                // 全 VVC 集：服务端先转码才有档位。**转码期间不是错误**——显示"转码中"并自动
+                // 轮询 job / 退避重取（3s→5s→10s），就绪后自动起播，全程无需用户操作；
+                // 只有多轮仍拿不到才视为真失败（交给外层错误态，文案区分转码/网络/无源）。
+                var rounds = 0
+                var sawTranscode = false
+                while (ts.isEmpty() && rounds < 6) {
+                    val job = PlaybackApi.pendingJob(ep.vid)
+                    if (job != null) {
+                        sawTranscode = true
+                        ps.preparing = true
+                        ps.showSpinner = true
+                        prepareNote = "片源正在转码，请稍候…（首次播放可能要几十秒）"
+                        val done = withContext(Dispatchers.IO) { PlaybackApi.awaitTranscode(job, 25_000L) }
+                        PlaybackApi.clearPendingJob(ep.vid)
+                        if (done) {
+                            ts = withContext(Dispatchers.IO) {
+                                runCatching { PlaybackApi.tiers(ep.vid, priority = true) }.getOrDefault(emptyList())
+                            }
+                        }
+                    }
+                    if (ts.isEmpty()) {
+                        if (!sawTranscode && prepareNote.isEmpty()) prepareNote = "正在准备片源…"
+                        val wait = when (rounds) {
+                            0 -> 3_000L
+                            1 -> 5_000L
+                            else -> 10_000L
+                        }
+                        delay(wait)
                         ts = withContext(Dispatchers.IO) {
                             runCatching { PlaybackApi.tiers(ep.vid, priority = true) }.getOrDefault(emptyList())
                         }
                     }
+                    rounds++
                 }
                 if (ts.isEmpty()) {
-                    if (!sawTranscode && prepareNote.isEmpty()) prepareNote = "正在准备片源…"
-                    val wait = when (rounds) {
-                        0 -> 3_000L
-                        1 -> 5_000L
-                        else -> 10_000L
-                    }
-                    delay(wait)
-                    ts = withContext(Dispatchers.IO) {
-                        runCatching { PlaybackApi.tiers(ep.vid, priority = true) }.getOrDefault(emptyList())
-                    }
+                    error(if (sawTranscode) "转码还没完成，请稍后重试" else "暂时拿不到播放源，请检查网络后重试")
                 }
-                rounds++
-            }
-            if (ts.isEmpty()) {
-                error(if (sawTranscode) "转码还没完成，请稍后重试" else "暂时拿不到播放源，请检查网络后重试")
             }
             ps.tiers = ts
             // 恒取最高档（用户不可选）：Api.tiers 已按 height 降序，playable 的第一个即最高可用档
             val picked = ts.filter { it.playable }.firstOrNull()
             // 表拿不到（或全是不支持的编码）才退回「让服务器挑一档」
-            // 刷剧：后面几部已经预载过（详情 + 档位 + 解密代理头部），直接接管
-            val pre = if (feed) FeedPreload.take(seriesId) else null
             val info = pre?.info ?: picked?.toPlayInfo()
                 ?: withContext(Dispatchers.IO) { PlaybackApi.play(ep.vid, 1004, defWant) }
             ps.curDef = info.height
@@ -861,10 +866,18 @@ fun PlayerScreen(
             // （21 集曾被旧标记误判成 bvc2，VVC 页发现是 hvc1 又交回来，来回跳）。
             // 一律按真实取流结果判断，代价只是多拉一次头部。
             val rv = pre?.remote ?: RemoteVideo(info)
-            if (pre == null) withContext(Dispatchers.IO) { rv.prepare() }
-            val px = StreamProxy(rv)
-            px.start()
-            created = rv to px
+            var px: StreamProxy? = null
+            try {
+                if (pre == null) withContext(Dispatchers.IO) { rv.prepare() }
+                px = StreamProxy(rv)
+                px.start()
+                created = rv to px
+            } catch (e: Throwable) {
+                px?.let { runCatching { it.stop() } }
+                runCatching { rv.close() }
+                throw e
+            }
+            val proxy = checkNotNull(px)
             ps.duration = rv.total
             // 同上：切集前先记住上一集看到哪儿
             if (ps.preparedVid.isNotEmpty() && ps.preparedIndex > 0) {
@@ -878,8 +891,8 @@ fun PlayerScreen(
                 queued.clear()
                 stale.forEach { dropReady(it) }
             }
-            player.setMediaItem(MediaItem.fromUri(px.url))
-            uriToEp[px.url] = index
+            player.setMediaItem(MediaItem.fromUri(proxy.url))
+            uriToEp[proxy.url] = index
             player.setPlaybackSpeed(speed)
             player.prepare()
             // 只剩最后 5 秒的「上次位置」没意义，直接从头
@@ -951,8 +964,11 @@ fun PlayerScreen(
         // 起播后稍等一拍再动手，别跟首帧抢带宽；但也不能等太久——有的短剧一集只有 47 秒
         delay(1_500)
         // 提前准备后面 N 集（N = Store.prefetchEps，默认 5，上限 PREFETCH_AHEAD_MAX）。
+        // 低内存电视自动压到 2 集，避免多路片头把正在播的流挤卡。
         // 无缝模式下每集挂进播放器队列，连看几集都秒切；非无缝模式只有 prefetchReady/2 两格。
-        val aheadN = Store.prefetchEps.coerceIn(1, PREFETCH_AHEAD_MAX)
+        val aheadN = FeedPreload.adaptiveEpisodePrefetch(
+            Store.prefetchEps.coerceIn(1, PREFETCH_AHEAD_MAX),
+        )
         for (ahead in 1..aheadN) {
             val want = index + ahead
             if (want > episodes.size) break

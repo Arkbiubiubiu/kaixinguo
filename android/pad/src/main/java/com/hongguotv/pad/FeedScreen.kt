@@ -338,7 +338,7 @@ fun FeedScreen(
         loading = false
     }
 
-    // 预载后面若干部（FeedPreload.AHEAD=8）：换剧时直接用准备好的解密代理，起播几乎无感
+    // 预载后面若干部（FeedPreload 按设备内存自适应 2/4 部）：换剧时直接用准备好的解密代理，起播几乎无感
     LaunchedEffect(cursor, cards) {
         if (cards.isNotEmpty()) FeedPreload.request(cards, cursor + 1)
     }

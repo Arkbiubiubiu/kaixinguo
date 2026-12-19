@@ -69,7 +69,10 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -83,6 +86,241 @@ import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
+@Composable
+internal fun ListChip(
+    text: String,
+    selected: Boolean = false,
+    large: Boolean = false,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val isTv = Store.appContext.packageName.endsWith("nativeapp")
+    if (!isTv) {
+        TvChip(
+            text = text,
+            selected = selected,
+            modifier = modifier,
+            large = large,
+            onClick = onClick,
+        )
+        return
+    }
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(10.dp)
+    val fill = when {
+        focused && selected -> Red.copy(alpha = 0.28f)
+        focused -> Color(0xFF30303A)
+        selected -> Red.copy(alpha = 0.16f)
+        else -> Panel
+    }
+    val borderColor = when {
+        focused -> Color.White
+        selected -> Red.copy(alpha = 0.65f)
+        else -> Color(0x33FFFFFF)
+    }
+    Box(
+        modifier
+            .height(48.dp)
+            .onFocusChanged { focused = it.isFocused }
+            .clip(shape)
+            .background(fill)
+            .border(if (focused) 2.dp else 1.dp, borderColor, shape)
+            .clickable { onClick() }
+            .padding(horizontal = if (large) 22.dp else 18.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text,
+            color = when {
+                focused -> Color.White
+                selected -> Color(0xFFFF7A7C)
+                else -> TextDim
+            },
+            fontSize = 16.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+internal fun ListPillButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    fillColor: Color,
+    contentColor: Color = Color.White,
+    borderColor: Color? = null,
+    enabled: Boolean = true,
+    cornerRadius: Dp = 24.dp,
+    fontWeight: FontWeight? = null,
+    padHeight: Dp? = null,
+    padPadH: Dp = 18.dp,
+    padPadV: Dp = 0.dp,
+    padFontSize: TextUnit = 13.sp,
+    tvPadH: Dp = 24.dp,
+) {
+    val isTv = Store.appContext.packageName.endsWith("nativeapp")
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(cornerRadius)
+    val showFocus = isTv && focused && enabled
+    val fixedHeight = if (isTv) 48.dp else padHeight
+    val resolvedBorder = when {
+        showFocus -> Color.White
+        borderColor != null -> borderColor
+        else -> null
+    }
+    Box(
+        modifier
+            .then(if (fixedHeight != null) Modifier.height(fixedHeight) else Modifier)
+            .onFocusChanged { focused = enabled && it.isFocused }
+            .clip(shape)
+            .background(fillColor)
+            .then(
+                if (showFocus) {
+                    Modifier.background(Color.White.copy(alpha = 0.10f))
+                } else {
+                    Modifier
+                },
+            )
+            .then(
+                if (resolvedBorder != null) {
+                    Modifier.border(if (showFocus) 2.dp else 1.dp, resolvedBorder, shape)
+                } else {
+                    Modifier
+                },
+            )
+            .clickable(enabled = enabled) { onClick() }
+            .padding(
+                horizontal = if (isTv) tvPadH else padPadH,
+                vertical = if (isTv) 0.dp else padPadV,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text,
+            color = contentColor,
+            fontSize = if (isTv) 16.sp else padFontSize,
+            fontWeight = fontWeight,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+internal fun ListStatusBox(
+    loading: Boolean,
+    error: String?,
+    empty: Boolean = false,
+    emptyText: String = "这里还没有内容",
+    onRetry: (() -> Unit)? = null,
+    retryText: String = "重试",
+    secondaryText: String? = null,
+    onSecondary: (() -> Unit)? = null,
+) {
+    val isTv = Store.appContext.packageName.endsWith("nativeapp")
+    if (!isTv) {
+        StatusBox(
+            loading = loading,
+            error = error,
+            empty = empty,
+            emptyText = emptyText,
+            onRetry = onRetry,
+            retryText = retryText,
+            secondaryText = secondaryText,
+            onSecondary = onSecondary,
+        )
+        return
+    }
+    val retryFocus = remember { FocusRequester() }
+    LaunchedEffect(error, empty, onRetry != null) {
+        if (error != null && onRetry != null) {
+            runCatching { retryFocus.requestFocus() }
+        }
+    }
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        when {
+            loading -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                LoadingSpinner(size = 64.dp, stroke = 6.dp)
+                Spacer(Modifier.height(16.dp))
+                Text("正在加载最新内容…", color = TextDim, fontSize = 16.sp)
+            }
+            error != null || empty -> Column(
+                Modifier.padding(horizontal = 32.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    if (error != null) error else emptyText,
+                    color = if (error != null) TextMain else TextDim,
+                    fontSize = 16.sp,
+                    lineHeight = 24.sp,
+                    fontWeight = if (error != null) FontWeight.Medium else FontWeight.Normal,
+                    textAlign = TextAlign.Center,
+                )
+                if (onRetry != null || onSecondary != null) {
+                    Spacer(Modifier.height(24.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        if (onSecondary != null && secondaryText != null) {
+                            ListPillButton(
+                                text = secondaryText,
+                                onClick = onSecondary,
+                                fillColor = PanelHi,
+                                contentColor = TextMain,
+                                borderColor = Color(0x55FFFFFF),
+                                padHeight = null,
+                                padPadH = 18.dp,
+                                padPadV = 9.dp,
+                                padFontSize = 13.sp,
+                                tvPadH = 24.dp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                        if (onRetry != null) {
+                            ListPillButton(
+                                text = retryText,
+                                onClick = onRetry,
+                                modifier = Modifier.focusRequester(retryFocus),
+                                fillColor = Red,
+                                contentColor = Color.White,
+                                padHeight = null,
+                                padPadH = 18.dp,
+                                padPadV = 9.dp,
+                                padFontSize = 13.sp,
+                                tvPadH = 28.dp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ListFocusFrame(
+    modifier: Modifier = Modifier,
+    cornerRadius: Dp = 12.dp,
+    content: @Composable () -> Unit,
+) {
+    val isTv = Store.appContext.packageName.endsWith("nativeapp")
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(cornerRadius)
+    Box(
+        modifier
+            .then(if (isTv) Modifier.onFocusChanged { focused = it.hasFocus } else Modifier)
+            .then(
+                if (isTv && focused) {
+                    Modifier.border(2.dp, Color.White, shape)
+                } else {
+                    Modifier
+                },
+            ),
+    ) {
+        content()
+    }
+}
+
 @OptIn(ExperimentalCoroutinesApi::class)
 @Composable
 fun CreatorScreen(
@@ -90,6 +328,7 @@ fun CreatorScreen(
     onBack: () -> Unit,
     onOpen: (String) -> Unit,
 ) {
+    val isTv = Store.appContext.packageName.endsWith("nativeapp")
     // 每次进入都拉最新资料/作品；UiMemo 只保留上次 userId（决定换人时回顶部）和滚动。
     var profile by remember(userId) { mutableStateOf<CreatorProfileInfo?>(null) }
     val works = remember(userId) { mutableStateListOf<SeriesCard>() }
@@ -148,16 +387,16 @@ fun CreatorScreen(
         PageHeader(
             title = profile?.name ?: "演职员",
             subtitle = profile?.desc,
-            trailing = { TvChip("返回", selected = false) { onBack() } },
+            trailing = { ListChip("返回", selected = false) { onBack() } },
         )
         when {
-            loading -> StatusBox(loading = true, error = null)
-            loadError -> StatusBox(
+            loading -> ListStatusBox(loading = true, error = null)
+            loadError -> ListStatusBox(
                 loading = false,
                 error = "作品列表没加载出来（接口异常）",
                 onRetry = { loading = true; reload++ },
             )
-            works.isEmpty() -> StatusBox(
+            works.isEmpty() -> ListStatusBox(
                 loading = false, error = null, empty = true,
                 emptyText = "暂无可播放的参演作品",
             )
@@ -169,7 +408,14 @@ fun CreatorScreen(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 gridItems(works, key = { it.seriesId + it.title }) { card ->
-                    SeriesCardView(card, onClick = { onOpen(card.seriesId) })
+                    ListFocusFrame(Modifier.fillMaxWidth()) {
+                        SeriesCardView(
+                            card = card,
+                            modifier = Modifier.fillMaxWidth(),
+                            emphasis = isTv,
+                            onClick = { onOpen(card.seriesId) },
+                        )
+                    }
                 }
             }
         }

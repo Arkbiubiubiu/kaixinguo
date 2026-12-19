@@ -75,6 +75,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -86,6 +87,7 @@ import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicLong
 
 @Composable
 fun RecordsScreen(
@@ -478,6 +480,7 @@ internal fun cardFromHistory(row: JSONObject): SeriesCard? {
 internal fun ShelfTab(key: String, onOpen: (String) -> Unit) {
     // 卡片只属于本次进入页面；返回位置由 UiMemo.shelfGrid 保留。
     val cards = remember(key) { mutableStateListOf<SeriesCard>() }
+    val requestGeneration = remember { AtomicLong(0L) }
     var loading by remember(key) { mutableStateOf(true) }
     var syncing by remember(key) { mutableStateOf(false) }
     var reload by remember(key) { mutableStateOf(0) }
@@ -485,46 +488,75 @@ internal fun ShelfTab(key: String, onOpen: (String) -> Unit) {
     var partialError by remember(key) { mutableStateOf(false) }
 
     LaunchedEffect(key, reload) {
-        if (reload > 0) syncing = true
+        val generation = requestGeneration.incrementAndGet()
+        syncing = true
         loading = true
         cards.clear()
         cloudFailed = false
         partialError = false
-        if (key == Store.KEY_FAVORITE && Store.loggedIn) {
-            // 登录态收藏以云端本次响应为准；失败只给重试，不拿旧本地列表冒充最新。
-            val result = runInterruptible(Dispatchers.IO) { runCatching { Api.cloudShelf() } }
-            result.onSuccess { cloud ->
-                cards.clear()
-                cards.addAll(cloud)
-                Store.replaceCards(Store.KEY_FAVORITE, cloud)
-            }.onFailure {
+        try {
+            val cloudFavorite = key == Store.KEY_FAVORITE && Store.loggedIn
+            val idsResult = if (cloudFavorite) {
+                try {
+                    Result.success(runInterruptible(Dispatchers.IO) { Api.cloudShelfIds() })
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    Result.failure(e)
+                }
+            } else {
+                Result.success(Store.ids(key).distinct())
+            }
+            if (requestGeneration.get() != generation) return@LaunchedEffect
+            val ids = idsResult.getOrNull()
+            if (ids == null) {
                 cloudFailed = true
-            }
-        } else {
-            val ids = Store.ids(key).distinct()
-            var failedCount = 0
-            for (chunk in ids.chunked(4)) {
-                val batch = coroutineScope {
-                    chunk.map { id ->
-                        async {
-                            runInterruptible(Dispatchers.IO) {
-                                runCatching {
-                                    Api.fetchSeriesDetailFresh(id)?.let(Api::cardOfDetail)
-                                }.getOrNull()
+            } else {
+                var failedCount = 0
+                for (chunk in ids.chunked(4)) {
+                    val batch = coroutineScope {
+                        chunk.map { id ->
+                            async {
+                                try {
+                                    runInterruptible(Dispatchers.IO) {
+                                        Api.fetchSeriesDetailFresh(id)?.let(Api::cardOfDetail)
+                                    }
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Throwable) {
+                                    null
+                                }
                             }
-                        }
-                    }.awaitAll()
+                        }.awaitAll()
+                    }
+                    if (requestGeneration.get() != generation) return@LaunchedEffect
+                    batch.forEach { card ->
+                        if (card != null) cards.add(card) else failedCount++
+                    }
+                    if (failedCount > 0) partialError = true
+                    if (cards.isNotEmpty()) loading = false
                 }
-                batch.forEach { card ->
-                    if (card != null) cards.add(card) else failedCount++
+                if (cards.isEmpty() && failedCount > 0) cloudFailed = true
+                if (cloudFavorite && failedCount == 0 &&
+                    requestGeneration.get() == generation
+                ) {
+                    Store.replaceCards(Store.KEY_FAVORITE, cards.toList())
                 }
-                if (failedCount > 0) partialError = true
-                if (cards.isNotEmpty()) loading = false
             }
-            if (cards.isEmpty() && failedCount > 0) cloudFailed = true
+        } finally {
+            if (requestGeneration.get() == generation) {
+                loading = false
+                syncing = false
+            }
         }
-        loading = false
-        syncing = false
+    }
+
+    fun restart() {
+        if (loading || syncing) return
+        requestGeneration.incrementAndGet()
+        loading = true
+        cards.clear()
+        reload++
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -536,11 +568,7 @@ internal fun ShelfTab(key: String, onOpen: (String) -> Unit) {
             ) {
                 Text("部分剧集信息没取到最新版本", color = Warm, fontSize = 14.sp)
                 Spacer(Modifier.width(10.dp))
-                OutlinePill("重试") {
-                    loading = true
-                    cards.clear()
-                    reload++
-                }
+                OutlinePill("重试", enabled = !loading && !syncing) { restart() }
             }
         }
         if (key == Store.KEY_FAVORITE) {
@@ -551,12 +579,8 @@ internal fun ShelfTab(key: String, onOpen: (String) -> Unit) {
             ) {
                 OutlinePill(
                     if (syncing) "刷新中…" else "刷新云端（${cards.size}）",
-                    enabled = !syncing && Store.loggedIn,
-                ) {
-                    loading = true
-                    cards.clear()
-                    reload++
-                }
+                    enabled = !loading && !syncing && Store.loggedIn,
+                ) { restart() }
             }
         }
         when {
@@ -565,7 +589,7 @@ internal fun ShelfTab(key: String, onOpen: (String) -> Unit) {
                 loading = false,
                 error = if (key == Store.KEY_FAVORITE) "收藏没加载出来（网络问题）"
                 else "点赞列表没加载出来（网络问题）",
-                onRetry = { loading = true; reload++ },
+                onRetry = { restart() },
             )
             cards.isEmpty() -> StatusBox(
                 loading = false, error = null, empty = true,

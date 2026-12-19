@@ -86,6 +86,7 @@ import org.json.JSONObject
 @OptIn(ExperimentalCoroutinesApi::class)
 @Composable
 fun NewDramaScreen(onOpen: (SeriesCard) -> Unit, onPlay: (String) -> Unit = {}) {
+    val isTv = Store.appContext.packageName.endsWith("nativeapp")
     // 只保留页签/筛选/滚动位置；新剧卡片每次进入都重新请求最新数据。
     var tab by remember { mutableStateOf(UiMemo.newTab) }      // 0 新剧推荐 1 上新日历
     var gender by remember { mutableStateOf(UiMemo.newGender) }   // 0 全部 1 男频 2 女频（原版映射）
@@ -176,7 +177,7 @@ fun NewDramaScreen(onOpen: (SeriesCard) -> Unit, onPlay: (String) -> Unit = {}) 
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             listOf("新剧推荐", "上新日历").forEachIndexed { i, label ->
-                TvChip(label, selected = tab == i) {
+                ListChip(label, selected = tab == i) {
                     if (tab != i) beginNewReload()
                     tab = i; UiMemo.newTab = i
                 }
@@ -189,7 +190,7 @@ fun NewDramaScreen(onOpen: (SeriesCard) -> Unit, onPlay: (String) -> Unit = {}) 
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 listOf("全部", "男频", "女频").forEachIndexed { i, label ->
-                    TvChip(label, selected = gender == i) {
+                    ListChip(label, selected = gender == i) {
                         if (gender != i) beginNewReload()
                         gender = i; UiMemo.newGender = i
                     }
@@ -198,12 +199,12 @@ fun NewDramaScreen(onOpen: (SeriesCard) -> Unit, onPlay: (String) -> Unit = {}) 
         }
         when {
             tab == 1 -> CalendarTab(onOpen, onPlay)
-            loading && cards.isEmpty() -> StatusBox(loading = true, error = null)
-            error != null && cards.isEmpty() -> StatusBox(
+            loading && cards.isEmpty() -> ListStatusBox(loading = true, error = null)
+            error != null && cards.isEmpty() -> ListStatusBox(
                 loading = false, error = error,
                 onRetry = { beginNewReload(); reload++ },
             )
-            cards.isEmpty() -> StatusBox(
+            cards.isEmpty() -> ListStatusBox(
                 loading = false, error = null, empty = true,
                 emptyText = "这个分类暂时没有新剧",
             )
@@ -220,7 +221,15 @@ fun NewDramaScreen(onOpen: (SeriesCard) -> Unit, onPlay: (String) -> Unit = {}) 
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     gridItems(cards, key = { it.seriesId + it.title }) { card ->
-                        SeriesCardView(card, cardHeight = rowH, onClick = { onOpen(card) })
+                        ListFocusFrame(Modifier.fillMaxWidth()) {
+                            SeriesCardView(
+                                card = card,
+                                modifier = Modifier.fillMaxWidth(),
+                                cardHeight = rowH,
+                                emphasis = isTv,
+                                onClick = { onOpen(card) },
+                            )
+                        }
                     }
                 }
             }
@@ -258,6 +267,7 @@ internal data class CalendarItem(
 @OptIn(ExperimentalCoroutinesApi::class)
 @Composable
 internal fun CalendarTab(onOpen: (SeriesCard) -> Unit, onPlay: (String) -> Unit) {
+    val isTv = Store.appContext.packageName.endsWith("nativeapp")
     val dayFmt = remember { java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.CHINA) }
     val stampFmt = remember { java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.CHINA) }
     val days = remember { mutableStateListOf<String>() }
@@ -425,11 +435,11 @@ internal fun CalendarTab(onOpen: (SeriesCard) -> Unit, onPlay: (String) -> Unit)
     }
 
     if (loading) {
-        StatusBox(loading = true, error = null)
+        ListStatusBox(loading = true, error = null)
         return
     }
     if (calFailed && days.isEmpty()) {
-        StatusBox(
+        ListStatusBox(
             loading = false, error = "日历没加载出来（网络问题）",
             onRetry = { loading = true; calRetry++; dayRetry++ },
         )
@@ -448,11 +458,21 @@ internal fun CalendarTab(onOpen: (SeriesCard) -> Unit, onPlay: (String) -> Unit)
             days.forEach { day ->
                 val list = byDay[day]
                 val sel = day == selected
+                var focused by remember(day) { mutableStateOf(false) }
+                val shape = RoundedCornerShape(10.dp)
                 Column(
                     Modifier
-                        .width(72.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .width(if (isTv) 96.dp else 72.dp)
+                        .onFocusChanged { focused = it.isFocused }
+                        .clip(shape)
                         .background(if (sel) Red else Panel)
+                        .then(
+                            if (isTv && focused) {
+                                Modifier.border(2.dp, Color.White, shape)
+                            } else {
+                                Modifier
+                            },
+                        )
                         .clickable {
                             if (selected != day) {
                                 val needsFetch = !byDay.containsKey(day) || dayError[day] == true
@@ -466,20 +486,20 @@ internal fun CalendarTab(onOpen: (SeriesCard) -> Unit, onPlay: (String) -> Unit)
                                 runCatching { UiMemo.calTabList.requestScrollToItem(0) }
                             }
                         }
-                        .padding(vertical = 7.dp),
+                        .padding(vertical = if (isTv) 8.dp else 7.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(
                         labelOf(day),
                         color = if (sel) Color.White else TextMain,
-                        fontSize = 14.sp,
+                        fontSize = if (isTv) 16.sp else 14.sp,
                         fontWeight = if (sel) FontWeight.Medium else FontWeight.Normal,
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
                         if (list != null && list.isNotEmpty()) "${weekdayOf(day)} · ${list.size}" else weekdayOf(day),
                         color = if (sel) Color(0xCCFFFFFF) else TextDim,
-                        fontSize = 12.sp,
+                        fontSize = if (isTv) 14.sp else 12.sp,
                     )
                 }
             }
@@ -487,13 +507,8 @@ internal fun CalendarTab(onOpen: (SeriesCard) -> Unit, onPlay: (String) -> Unit)
 
         val dayItems = byDay[selected].orEmpty()
         when {
-            dayLoading && dayItems.isEmpty() -> Box(
-                Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center,
-            ) {
-                LoadingBlock()
-            }
-            dayItems.isEmpty() && dayError[selected] == true -> StatusBox(
+            dayLoading && dayItems.isEmpty() -> ListStatusBox(loading = true, error = null)
+            dayItems.isEmpty() && dayError[selected] == true -> ListStatusBox(
                 loading = false, error = "这天的上新没加载出来（网络问题）",
                 onRetry = {
                     dayLoading = true
@@ -502,7 +517,7 @@ internal fun CalendarTab(onOpen: (SeriesCard) -> Unit, onPlay: (String) -> Unit)
                     dayRetry++
                 },
             )
-            dayItems.isEmpty() -> StatusBox(
+            dayItems.isEmpty() -> ListStatusBox(
                 loading = false, error = null, empty = true,
                 emptyText = if (selected.isEmpty()) "在详情页点「预约」，上线时间会显示在这里" else "这天暂无上新",
             )
@@ -549,41 +564,47 @@ internal fun CalendarTab(onOpen: (SeriesCard) -> Unit, onPlay: (String) -> Unit)
                 val page = more[selected]
                 if (page != null) {
                     item {
-                        Box(Modifier.fillMaxWidth().padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
-                            Text(
-                                "加载更多",
-                                color = TextDim,
-                                fontSize = 13.sp,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .background(Panel)
-                                    .clickable {
-                                        val moreDay = selected
-                                        scope.launch {
-                                            val (offset, session) = page
-                                            more.remove(moreDay)
-                                            val j = runInterruptible(Dispatchers.IO) {
-                                                runCatching {
-                                                    Api.calendar(date = moreDay, offset = offset, session = session)
-                                                }.getOrNull()
-                                            }
-                                            val moreItems = parseDay(j)
-                                            if (moreItems.isNotEmpty()) {
-                                                val merged = (byDay[moreDay].orEmpty() + moreItems)
-                                                    .distinctBy { it.seriesId }
-                                                    .toMutableList()
-                                                byDay[moreDay] = merged
-                                            }
-                                            j?.optJSONObject("data")?.let { d ->
-                                                if (d.optBoolean("has_more", false)) {
-                                                    more[moreDay] =
-                                                        d.optInt("next_offset", offset + moreItems.size) to
-                                                        d.optString("session_id")
-                                                }
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = if (isTv) 14.dp else 10.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            ListPillButton(
+                                text = "加载更多",
+                                onClick = {
+                                    val moreDay = selected
+                                    scope.launch {
+                                        val (offset, session) = page
+                                        more.remove(moreDay)
+                                        val j = runInterruptible(Dispatchers.IO) {
+                                            runCatching {
+                                                Api.calendar(date = moreDay, offset = offset, session = session)
+                                            }.getOrNull()
+                                        }
+                                        val moreItems = parseDay(j)
+                                        if (moreItems.isNotEmpty()) {
+                                            val merged = (byDay[moreDay].orEmpty() + moreItems)
+                                                .distinctBy { it.seriesId }
+                                                .toMutableList()
+                                            byDay[moreDay] = merged
+                                        }
+                                        j?.optJSONObject("data")?.let { d ->
+                                            if (d.optBoolean("has_more", false)) {
+                                                more[moreDay] =
+                                                    d.optInt("next_offset", offset + moreItems.size) to
+                                                    d.optString("session_id")
                                             }
                                         }
                                     }
-                                    .padding(horizontal = 22.dp, vertical = 8.dp),
+                                },
+                                fillColor = Panel,
+                                contentColor = TextDim,
+                                padHeight = null,
+                                padPadH = 22.dp,
+                                padPadV = 8.dp,
+                                padFontSize = 13.sp,
+                                tvPadH = 28.dp,
                             )
                         }
                     }
@@ -643,7 +664,7 @@ internal fun CalendarRow(
                 Text(
                     if (item.online) "已上线" else "待上线",
                     color = if (item.online) Success else TextDim,
-                    fontSize = if (isTv) 13.sp else 10.sp,
+                    fontSize = if (isTv) 14.sp else 10.sp,
                     fontWeight = FontWeight.Medium,
                     modifier = Modifier
                         .background(
@@ -687,7 +708,7 @@ internal fun CalendarRow(
         }
         Column(horizontalAlignment = Alignment.End) {
             if (stamp.isNotEmpty()) {
-                Text(stamp, color = TextDim, fontSize = if (isTv) 13.sp else 10.sp)
+                Text(stamp, color = TextDim, fontSize = if (isTv) 14.sp else 10.sp)
                 Spacer(Modifier.height(8.dp))
             }
             if (item.online) {
@@ -695,43 +716,47 @@ internal fun CalendarRow(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Row(
-                        Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(Red)
-                            .clickable { onPlay() }
-                            .padding(horizontal = if (isTv) 20.dp else 12.dp, vertical = if (isTv) 9.dp else 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("播放", color = Color.White, fontSize = if (isTv) 15.sp else 11.sp, fontWeight = FontWeight.Medium)
-                    }
-                    Text(
-                        "详情",
-                        color = TextDim,
-                        fontSize = if (isTv) 15.sp else 11.sp,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .clickable { onOpen() }
-                            .padding(horizontal = 6.dp, vertical = 5.dp),
+                    ListPillButton(
+                        text = "播放",
+                        onClick = onPlay,
+                        fillColor = Red,
+                        contentColor = Color.White,
+                        fontWeight = FontWeight.Medium,
+                        padHeight = null,
+                        padPadH = 12.dp,
+                        padPadV = 5.dp,
+                        padFontSize = 11.sp,
+                        tvPadH = 20.dp,
+                    )
+                    ListPillButton(
+                        text = "详情",
+                        onClick = onOpen,
+                        fillColor = if (isTv) Color(0x14FFFFFF) else Color.Transparent,
+                        contentColor = if (isTv) Color(0xE6FFFFFF) else TextDim,
+                        borderColor = if (isTv) Color(0x33FFFFFF) else null,
+                        padHeight = null,
+                        padPadH = 6.dp,
+                        padPadV = 5.dp,
+                        padFontSize = 11.sp,
+                        tvPadH = 20.dp,
                     )
                 }
             } else {
                 val done = item.subscribed
-                Row(
-                    Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(if (done) Color(0x14FFFFFF) else Red)
-                        .clickable(enabled = !done) { onReserve() }
-                        .padding(horizontal = if (isTv) 20.dp else 12.dp, vertical = if (isTv) 9.dp else 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        if (done) "已预约" else "预约",
-                        color = if (done) TextDim else Color.White,
-                        fontSize = if (isTv) 15.sp else 11.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
-                }
+                ListPillButton(
+                    text = if (done) "已预约" else "预约",
+                    onClick = onReserve,
+                    fillColor = if (done) Color(0x14FFFFFF) else Red,
+                    contentColor = if (done) TextDim else Color.White,
+                    borderColor = if (done && isTv) Color(0x33FFFFFF) else null,
+                    enabled = !done,
+                    fontWeight = FontWeight.Medium,
+                    padHeight = null,
+                    padPadH = 12.dp,
+                    padPadV = 5.dp,
+                    padFontSize = 11.sp,
+                    tvPadH = 20.dp,
+                )
             }
         }
     }

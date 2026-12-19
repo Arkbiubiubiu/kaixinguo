@@ -93,6 +93,7 @@ fun RankScreen(
     onPlay: (SeriesCard) -> Unit,
     onCreator: (String) -> Unit = {},
 ) {
+    val isTv = Store.appContext.packageName.endsWith("nativeapp")
     val tabs = remember { mutableStateListOf<RankTabsel>() }
     // 只从 RankMemo 恢复用户选中的大类/子榜/筛选；榜单内容每次进入都重新拉最新。
     var tabIdx by remember { mutableStateOf(RankMemo.tabIdx) }
@@ -300,7 +301,7 @@ fun RankScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             tabs.forEachIndexed { i, t ->
-                TvChip(t.label, selected = i == tabIdx) {
+                ListChip(t.label, selected = i == tabIdx) {
                     if (i != tabIdx || subIdx != 0 || panelSel.isNotEmpty() || monthSel.isNotEmpty()) {
                         beginRankReload()
                     }
@@ -322,7 +323,7 @@ fun RankScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 tab.subs.forEachIndexed { i, s ->
-                    TvChip(s.label, selected = i == subIdx) {
+                    ListChip(s.label, selected = i == subIdx) {
                         if (i != subIdx || panelSel.isNotEmpty() || monthSel.isNotEmpty()) {
                             beginRankReload()
                         }
@@ -331,14 +332,14 @@ fun RankScreen(
                 }
                 if (panels.isNotEmpty()) {
                     Spacer(Modifier.width(10.dp))
-                    TvChip(
+                    ListChip(
                         if (panelSel.isEmpty()) "筛选" else "筛选 · $panelLabel",
                         selected = panelSel.isNotEmpty(),
                         modifier = Modifier.focusRequester(filterFocus),
                     ) { sheet = "filter" }
                 }
                 if (months.isNotEmpty()) {
-                    TvChip(
+                    ListChip(
                         if (monthSel.isEmpty()) "月榜" else "月榜 · $monthLabel",
                         selected = monthSel.isNotEmpty(),
                         modifier = Modifier.focusRequester(monthFocus),
@@ -351,7 +352,7 @@ fun RankScreen(
             if (dataAt > 0L) "数据 ${hmOf(dataAt)} 拉取·基于本次榜单请求"
             else "正在获取最新榜单",
             color = TextDim,
-            fontSize = 12.sp,
+            fontSize = if (isTv) 14.sp else 12.sp,
             maxLines = 1,
             modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 8.dp),
         )
@@ -388,8 +389,8 @@ fun RankScreen(
                 },
                 onClose = { sheet = ""; runCatching { monthFocus.requestFocus() } },
             )
-            loading -> StatusBox(loading = true, error = null)
-            error != null && cards.isEmpty() && persons.isEmpty() -> StatusBox(
+            loading -> ListStatusBox(loading = true, error = null)
+            error != null && cards.isEmpty() && persons.isEmpty() -> ListStatusBox(
                 loading = false, error = error,
                 onRetry = { loading = true; error = null; rankRetry++ },
             )
@@ -420,8 +421,17 @@ fun RankScreen(
                 }
                 if (loadingMore) {
                     item {
-                        Box(Modifier.fillMaxWidth().height(44.dp), contentAlignment = Alignment.Center) {
-                            Text("正在获取新一页最新榜单…", color = TextDim, fontSize = 13.sp)
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(if (isTv) 56.dp else 44.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                "正在获取新一页最新榜单…",
+                                color = TextDim,
+                                fontSize = if (isTv) 16.sp else 13.sp,
+                            )
                         }
                     }
                 }
@@ -448,6 +458,7 @@ internal fun RankSheet(
     /** 有选中时在标题栏给一个「重置」；没有选中就不显示 */
     onReset: (() -> Unit)? = null,
 ) {
+    val isTv = Store.appContext.packageName.endsWith("nativeapp")
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) {
         // 面板这一帧才上屏，立刻 requestFocus 会抛「not initialized」
@@ -468,21 +479,24 @@ internal fun RankSheet(
     ) {
         // 面板整屏铺开，必须有一个看得见的「关闭」：以前只能按返回键
         Row(
-            Modifier.fillMaxWidth().padding(bottom = 4.dp),
+            Modifier.fillMaxWidth().padding(bottom = if (isTv) 8.dp else 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 title,
                 color = TextMain,
-                fontSize = 18.sp,
+                fontSize = if (isTv) 22.sp else 18.sp,
                 fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
             )
-            Spacer(Modifier.weight(1f))
+            Spacer(Modifier.width(12.dp))
             if (selected.isNotEmpty() && onReset != null) {
-                TvChip("重置", selected = false) { onReset() }
+                ListChip("重置", selected = false) { onReset() }
                 Spacer(Modifier.width(8.dp))
             }
-            TvChip("关闭", selected = false) { onClose() }
+            ListChip("关闭", selected = false) { onClose() }
         }
         Column(
             Modifier
@@ -491,8 +505,15 @@ internal fun RankSheet(
                 .verticalScroll(rememberScrollState()),
         ) {
             rows.forEachIndexed { rowIdx, (rowName, items) ->
-                Text(rowName, color = TextDim, fontSize = 12.sp,
-                    modifier = Modifier.padding(top = 10.dp, bottom = 6.dp))
+                Text(
+                    rowName,
+                    color = TextDim,
+                    fontSize = if (isTv) 16.sp else 12.sp,
+                    modifier = Modifier.padding(
+                        top = if (isTv) 14.dp else 10.dp,
+                        bottom = if (isTv) 8.dp else 6.dp,
+                    ),
+                )
                 // 换行排布，不再横向滚动：面板是整屏铺开的，一行放不下就折到下一行，
                 // 用户一眼能看到这一组有哪些标签（原来要一直按右键才能翻到后面）。
                 FlowRow(
@@ -503,7 +524,7 @@ internal fun RankSheet(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     items.forEachIndexed { i, opt ->
-                        TvChip(
+                        ListChip(
                             text = opt.name,
                             selected = opt.id == selected,
                             large = true,
@@ -524,11 +545,21 @@ internal fun RankSheet(
 @Composable
 internal fun ActorRankRow(person: RankPerson, index: Int, onClick: () -> Unit) {
     val isTv = Store.appContext.packageName.endsWith("nativeapp")
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(12.dp)
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .onFocusChanged { focused = it.isFocused }
+            .clip(shape)
             .background(Panel)
+            .then(
+                if (isTv && focused) {
+                    Modifier.border(2.dp, Color.White, shape)
+                } else {
+                    Modifier
+                },
+            )
             .clickable { onClick() }
             .padding(14.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -703,48 +734,61 @@ internal fun RankCard(
             Row(horizontalArrangement = Arrangement.spacedBy(if (isTv) 12.dp else 8.dp)) {
                 if (upcoming) {
                     // 待上线：只给「预约」（不提供播放/详情）；写后校验失败回滚
-                    Box(
-                        Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (reserved) PanelHi else Red)
-                            .clickable {
-                                val next = !reserved
-                                reserved = next
-                                Store.toggleCard(Store.KEY_RESERVE, card)
-                                scope.launch {
-                                    val ok = runInterruptible(Dispatchers.IO) {
-                                        runCatching { ShelfRepository.toggle(ShelfKind.Reserve, card.seriesId, next) }
-                                            .getOrDefault(false)
-                                    }
-                                    if (!ok) withContext(Dispatchers.Main) {
-                                        reserved = !next
-                                        Store.toggleCard(Store.KEY_RESERVE, card)
-                                    } else ReserveUi.onToggled(card, next)
+                    ListPillButton(
+                        text = if (reserved) "已预约" else "预约",
+                        onClick = {
+                            val next = !reserved
+                            reserved = next
+                            Store.toggleCard(Store.KEY_RESERVE, card)
+                            scope.launch {
+                                val ok = runInterruptible(Dispatchers.IO) {
+                                    runCatching { ShelfRepository.toggle(ShelfKind.Reserve, card.seriesId, next) }
+                                        .getOrDefault(false)
                                 }
+                                if (!ok) withContext(Dispatchers.Main) {
+                                    reserved = !next
+                                    Store.toggleCard(Store.KEY_RESERVE, card)
+                                } else ReserveUi.onToggled(card, next)
                             }
-                            .padding(horizontal = btnPadH, vertical = btnPadV),
-                    ) {
-                        Text(
-                            if (reserved) "已预约" else "预约",
-                            color = if (reserved) TextDim else Color.White,
-                            fontSize = btnFont, fontWeight = FontWeight.Medium,
-                        )
-                    }
+                        },
+                        fillColor = if (reserved) PanelHi else Red,
+                        contentColor = if (reserved) TextDim else Color.White,
+                        borderColor = if (reserved && isTv) Color(0x4DFFFFFF) else null,
+                        cornerRadius = 8.dp,
+                        fontWeight = FontWeight.Medium,
+                        padHeight = null,
+                        padPadH = btnPadH,
+                        padPadV = btnPadV,
+                        padFontSize = btnFont,
+                        tvPadH = btnPadH,
+                    )
                 } else {
-                    Box(
-                        Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Red)
-                            .clickable { onPlay() }
-                            .padding(horizontal = btnPadH, vertical = btnPadV),
-                    ) { Text("播放", color = Color.White, fontSize = btnFont, fontWeight = FontWeight.Medium) }
-                    Box(
-                        Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .border(1.dp, Color(0x4DFFFFFF), RoundedCornerShape(8.dp))
-                            .clickable { onOpen() }
-                            .padding(horizontal = btnPadH, vertical = btnPadV),
-                    ) { Text("详情", color = Color.White, fontSize = btnFont) }
+                    ListPillButton(
+                        text = "播放",
+                        onClick = onPlay,
+                        fillColor = Red,
+                        contentColor = Color.White,
+                        cornerRadius = 8.dp,
+                        fontWeight = FontWeight.Medium,
+                        padHeight = null,
+                        padPadH = btnPadH,
+                        padPadV = btnPadV,
+                        padFontSize = btnFont,
+                        tvPadH = btnPadH,
+                    )
+                    ListPillButton(
+                        text = "详情",
+                        onClick = onOpen,
+                        fillColor = if (isTv) Color(0x14FFFFFF) else Color.Transparent,
+                        contentColor = Color.White,
+                        borderColor = Color(0x4DFFFFFF),
+                        cornerRadius = 8.dp,
+                        padHeight = null,
+                        padPadH = btnPadH,
+                        padPadV = btnPadV,
+                        padFontSize = btnFont,
+                        tvPadH = btnPadH,
+                    )
                 }
             }
         }

@@ -2837,6 +2837,42 @@ object Api {
 
     /** 云端书架（收藏跟着账号走）。 */
     fun cloudShelf(): List<SeriesCard> {
+        val pairs = cloudShelfPairs()
+        if (pairs.isEmpty()) return emptyList()
+        val ids = pairs.map { it.first }
+        val needDetail = ids.distinct()
+        val recovered = java.util.concurrent.ConcurrentHashMap<String, SeriesCard>()
+        if (needDetail.isNotEmpty()) {
+            val pool = java.util.concurrent.Executors.newFixedThreadPool(minOf(4, needDetail.size))
+            try {
+                val tasks = needDetail.map { id ->
+                    java.util.concurrent.Callable {
+                        runCatching { fetchSeriesDetailFresh(id) }.getOrNull()
+                            ?.takeIf { it.title.isNotBlank() }
+                            ?.let { detail ->
+                                recovered[id] = cardOfDetail(detail)
+                            }
+                    }
+                }
+                pool.invokeAll(tasks, 12, java.util.concurrent.TimeUnit.SECONDS)
+            } finally {
+                pool.shutdownNow()
+            }
+        }
+        val missing = SeriesCard(
+            seriesId = "",
+            title = "剧集信息暂未取到",
+            desc = "本次没有拿到标题、封面和集数，请稍后重试",
+        )
+        return pairs.map { (id, _) ->
+            recovered[id] ?: missing.copy(seriesId = id)
+        }
+    }
+
+    /** 收藏 ID 按收藏时间倒序；用于收藏页逐批拉本次最新详情。 */
+    fun cloudShelfIds(): List<String> = cloudShelfPairs().map { it.first }.distinct()
+
+    private fun cloudShelfPairs(): List<Pair<String, Long>> {
         if (!App.state.loggedIn) error("未同步账号")
         val uid = App.state.accountUid.ifEmpty { error("账号信息缺少 user_id") }
         val query = JSONArray().put(JSONArray().put("target_user_id").put(uid))
@@ -2855,7 +2891,7 @@ object Api {
             ?: return emptyList()
 
         // 书架只回 {series_id, collect_time}，标题封面要靠本次批量/详情补。
-        val pairs = (0 until arr.length()).mapNotNull { i ->
+        return (0 until arr.length()).mapNotNull { i ->
             val o = arr.optJSONObject(i) ?: return@mapNotNull null
             val id = o.optString("series_id")
             if (id.isEmpty()) return@mapNotNull null
@@ -2863,41 +2899,6 @@ object Api {
             if (t in 1..1_000_000_000_000L) t *= 1000
             id to t
         }.sortedByDescending { it.second }
-        if (pairs.isEmpty()) return emptyList()
-
-        // /api/shelf-cards 服务端详情缓存可达 20 分钟且没有 bypass 参数，
-        // 所以收藏页不再用它冒充“本次最新”：逐部并发 fetchSeriesDetailFresh，
-        // 失败的条目给明确占位，绝不回退 DetailCache。后续可另加服务端 refresh 接口提速。
-        val ids = pairs.map { it.first }
-        val needDetail = ids.distinct()
-        val recovered = java.util.concurrent.ConcurrentHashMap<String, SeriesCard>()
-        if (needDetail.isNotEmpty()) {
-            val pool = java.util.concurrent.Executors.newFixedThreadPool(minOf(4, needDetail.size))
-            try {
-                val tasks = needDetail.map { id ->
-                    java.util.concurrent.Callable {
-                        runCatching { fetchSeriesDetailFresh(id) }.getOrNull()
-                            ?.takeIf { it.title.isNotBlank() }
-                            ?.let { detail ->
-                                recovered[id] = cardOfDetail(detail)
-                            }
-                    }
-                }
-                // 缺失项来自本次 fresh 详情；超过预算的请求会被中断并取消 OkHttp Call。
-                pool.invokeAll(tasks, 12, java.util.concurrent.TimeUnit.SECONDS)
-            } finally {
-                pool.shutdownNow()
-            }
-        }
-
-        val missing = SeriesCard(
-            seriesId = "",
-            title = "剧集信息暂未取到",
-            desc = "本次没有拿到标题、封面和集数，请稍后重试",
-        )
-        return pairs.map { (id, _) ->
-            recovered[id] ?: missing.copy(seriesId = id)
-        }
     }
 
     /**
@@ -3242,7 +3243,18 @@ object Api {
         )
     }
 
-    fun episodeComments(vid: String, seriesId: String, cursor: String = ""): EpisodeCommentPage {
+    fun episodeComments(vid: String, seriesId: String, cursor: String = ""): EpisodeCommentPage =
+        episodeCommentsOrNull(vid, seriesId, cursor) ?: EpisodeCommentPage()
+
+    /** 与旧接口同解析，但网络/接口/格式失败返回 null，供页面区分“空评论”和“加载失败”。 */
+    fun episodeCommentsStrict(vid: String, seriesId: String, cursor: String = ""): EpisodeCommentPage? =
+        episodeCommentsOrNull(vid, seriesId, cursor)
+
+    private fun episodeCommentsOrNull(
+        vid: String,
+        seriesId: String,
+        cursor: String = "",
+    ): EpisodeCommentPage? {
         val biz = JSONObject()
             .put("book_id", seriesId)
             .put("need_count", cursor.isEmpty())
@@ -3267,14 +3279,14 @@ object Api {
         if (cursor.isNotEmpty()) body.put("cursor", cursor)
         val text = runCatching {
             signedPost("/novel/commentapi/comment/list/$vid/v1/", body.toString())
-        }.getOrNull() ?: return EpisodeCommentPage()
-        val root = runCatching { JSONObject(text) }.getOrNull() ?: return EpisodeCommentPage()
+        }.getOrNull() ?: return null
+        val root = runCatching { JSONObject(text) }.getOrNull() ?: return null
         val code = if (root.has("code")) root.optInt("code", -1) else root.optInt("Code", -1)
         if (code != 0) {
             Log.d("PadComment", "list code=$code ${root.optString("Message")}")
-            return EpisodeCommentPage()
+            return null
         }
-        val data = root.optJSONObject("data") ?: return EpisodeCommentPage()
+        val data = root.optJSONObject("data") ?: return null
         val info = data.optJSONObject("common_list_info")
         val out = mutableListOf<EpisodeComment>()
         val arr = data.optJSONArray("data_list") ?: JSONArray()
@@ -3360,7 +3372,17 @@ object Api {
         )
     }
 
-    fun commentReplies(commentId: String, cursor: String = ""): List<CommentReply> {
+    fun commentReplies(commentId: String, cursor: String = ""): List<CommentReply> =
+        commentRepliesOrNull(commentId, cursor).orEmpty()
+
+    /** 与旧接口同解析，但网络/接口/格式失败返回 null，供页面显示失败态与重试。 */
+    fun commentRepliesStrict(commentId: String, cursor: String = ""): List<CommentReply>? =
+        commentRepliesOrNull(commentId, cursor)
+
+    private fun commentRepliesOrNull(
+        commentId: String,
+        cursor: String = "",
+    ): List<CommentReply>? {
         val biz = JSONObject()
             .put("book_id", "")
             .put("start_offset_time", 0)
@@ -3376,11 +3398,12 @@ object Api {
         if (cursor.isNotEmpty()) body.put("cursor", cursor)
         val text = runCatching {
             signedPost("/novel/commentapi/reply/list/$commentId/v1/", body.toString())
-        }.getOrNull() ?: return emptyList()
-        val root = runCatching { JSONObject(text) }.getOrNull() ?: return emptyList()
+        }.getOrNull() ?: return null
+        val root = runCatching { JSONObject(text) }.getOrNull() ?: return null
         val code = if (root.has("code")) root.optInt("code", -1) else root.optInt("Code", -1)
-        if (code != 0) return emptyList()
-        val arr = root.optJSONObject("data")?.optJSONArray("data_list") ?: return emptyList()
+        if (code != 0) return null
+        val data = root.optJSONObject("data") ?: return null
+        val arr = data.optJSONArray("data_list") ?: JSONArray()
         val out = mutableListOf<CommentReply>()
         for (i in 0 until arr.length()) {
             val r = arr.optJSONObject(i)?.optJSONObject("reply")

@@ -183,6 +183,18 @@ fun FollowReserveScreen(
         var managing by remember { mutableStateOf(false) }
         var picked by remember { mutableStateOf(setOf<String>()) }
         var busy by remember { mutableStateOf(false) }
+        var restoreManageFocus by remember { mutableStateOf(false) }
+        val manageFocus = remember { FocusRequester() }
+        val selectAllFocus = remember { FocusRequester() }
+        LaunchedEffect(managing) {
+            if (!isTv) return@LaunchedEffect
+            if (managing) {
+                runCatching { selectAllFocus.requestFocus() }
+            } else if (restoreManageFocus) {
+                restoreManageFocus = false
+                runCatching { manageFocus.requestFocus() }
+            }
+        }
         Row(
             Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -226,46 +238,51 @@ fun FollowReserveScreen(
             }
             tabs.forEachIndexed { i, label ->
                 val sel = tab == i
-                Box(
-                    Modifier
-                        .height(30.dp)
-                        .clip(RoundedCornerShape(15.dp))
-                        .background(if (sel) Red else PanelHi)
-                        .clickable { tab = i; if (mode == 0) UiMemo.followTab = i else UiMemo.reserveTab = i }
-                        .padding(horizontal = 16.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        label,
-                        color = if (sel) Color.White else TextDim,
-                        fontSize = 13.sp,
-                        fontWeight = if (sel) FontWeight.Medium else FontWeight.Normal,
-                    )
-                }
+                ListPillButton(
+                    text = label,
+                    onClick = {
+                        tab = i
+                        if (mode == 0) UiMemo.followTab = i else UiMemo.reserveTab = i
+                    },
+                    fillColor = if (sel) Red else PanelHi,
+                    contentColor = if (sel) Color.White else TextDim,
+                    fontWeight = if (sel) FontWeight.Medium else FontWeight.Normal,
+                    cornerRadius = 24.dp,
+                    padHeight = 30.dp,
+                    padPadH = 16.dp,
+                    padFontSize = 13.sp,
+                    tvPadH = 20.dp,
+                )
             }
             Spacer(Modifier.weight(1f))
             if (!managing) {
                 if (cards.isNotEmpty()) {
-                    Text(
-                        "管理",
-                        color = TextDim,
-                        fontSize = 13.sp,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(17.dp))
-                            .background(PanelHi)
-                            .clickable { managing = true; picked = emptySet() }
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                    ListPillButton(
+                        text = "管理",
+                        onClick = { managing = true; picked = emptySet() },
+                        modifier = Modifier.focusRequester(manageFocus),
+                        fillColor = PanelHi,
+                        contentColor = TextDim,
+                        padHeight = null,
+                        padPadH = 16.dp,
+                        padPadV = 8.dp,
+                        padFontSize = 13.sp,
+                        tvPadH = 20.dp,
                     )
                 }
             } else {
-                TvChip("全选", selected = picked.size == shown.size && shown.isNotEmpty()) {
+                ListChip(
+                    "全选",
+                    selected = picked.size == shown.size && shown.isNotEmpty(),
+                    modifier = Modifier.focusRequester(selectAllFocus),
+                ) {
                     picked = if (picked.size == shown.size) emptySet() else shown.map { it.seriesId }.toSet()
                 }
-                TvChip(
+                ListChip(
                     if (busy) "处理中…" else if (mode == 0) "取消追更 ${picked.size}" else "取消预约 ${picked.size}",
                     selected = picked.isNotEmpty(),
                 ) {
-                    if (picked.isEmpty() || busy) return@TvChip
+                    if (picked.isEmpty() || busy) return@ListChip
                     val ids = picked.toList()
                     busy = true
                     scope.launch {
@@ -282,23 +299,30 @@ fun FollowReserveScreen(
                         cards.removeAll { it.seriesId in picked && it.seriesId !in failed }
                         picked = emptySet()
                         busy = false
+                        restoreManageFocus = true
                         managing = false
                     }
                 }
-                Text(
-                    "取消",
-                    color = TextDim,
-                    fontSize = 13.sp,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(17.dp))
-                        .clickable { managing = false; picked = emptySet() }
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                ListPillButton(
+                    text = "取消",
+                    onClick = {
+                        restoreManageFocus = true
+                        managing = false
+                        picked = emptySet()
+                    },
+                    fillColor = if (isTv) Panel else Color.Transparent,
+                    contentColor = TextDim,
+                    padHeight = null,
+                    padPadH = 12.dp,
+                    padPadV = 8.dp,
+                    padFontSize = 13.sp,
+                    tvPadH = 20.dp,
                 )
             }
         }
 
         when {
-            loading -> StatusBox(loading = true, error = null)
+            loading -> ListStatusBox(loading = true, error = null)
             // 未登录单独一屏：以前只显示「请先去登录」+「重新加载」，点多少次都还是同一句，
             // 也不给入口 —— 用户以为功能坏了。
             !Store.loggedIn -> Column(
@@ -308,38 +332,42 @@ fun FollowReserveScreen(
             ) {
                 Text(
                     if (mode == 0) "登录后才能同步追更" else "登录后才能同步预约",
-                    color = TextMain, fontSize = 16.sp, fontWeight = FontWeight.Medium,
+                    color = TextMain,
+                    fontSize = if (isTv) 20.sp else 16.sp,
+                    fontWeight = FontWeight.Medium,
                 )
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(if (isTv) 12.dp else 8.dp))
                 Text(
                     if (Store.appContext.packageName.endsWith("nativeapp"))
                         "在「我的」用手机扫码配对，或直接在这里登录"
                     else "在「我的」用手机号登录，或直接在这里登录",
-                    color = TextDim, fontSize = 13.sp,
+                    color = TextDim,
+                    fontSize = if (isTv) 15.sp else 13.sp,
                 )
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(if (isTv) 24.dp else 16.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinePill("去登录") { onLogin() }
+                    ListPillButton(
+                        text = "去登录",
+                        onClick = onLogin,
+                        fillColor = Color(0x14FF4D4F),
+                        contentColor = Red,
+                        borderColor = Color(0x80FF4D4F),
+                        fontWeight = FontWeight.Medium,
+                        padHeight = null,
+                        padPadH = 16.dp,
+                        padPadV = 9.dp,
+                        padFontSize = 13.sp,
+                        tvPadH = 26.dp,
+                    )
                 }
             }
-            shown.isEmpty() && error != null -> Column(
-                Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(error!!, color = TextDim, fontSize = 13.sp)
-                Spacer(Modifier.height(12.dp))
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(PanelHi)
-                        .clickable { loading = true; reload++ }
-                        .padding(horizontal = 18.dp, vertical = 9.dp),
-                ) {
-                    Text("重新加载", color = TextMain, fontSize = 13.sp)
-                }
-            }
-            shown.isEmpty() -> StatusBox(
+            shown.isEmpty() && error != null -> ListStatusBox(
+                loading = false,
+                error = error,
+                retryText = "重新加载",
+                onRetry = { loading = true; reload++ },
+            )
+            shown.isEmpty() -> ListStatusBox(
                 loading = false,
                 error = if (cards.isEmpty()) error else null,
                 empty = true,
@@ -360,21 +388,34 @@ fun FollowReserveScreen(
                     // 管理态：整行变成可选的条目（不显示播放/详情，避免误点）
                     if (managing) {
                         val sel = card.seriesId in picked
+                        var rowFocused by remember(card.seriesId) { mutableStateOf(false) }
+                        val rowShape = RoundedCornerShape(12.dp)
                         Row(
                             Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
+                                .onFocusChanged { rowFocused = it.isFocused }
+                                .clip(rowShape)
                                 .background(if (sel) Color(0x33FF3B47) else Panel)
+                                .then(
+                                    if (isTv && rowFocused) {
+                                        Modifier.border(2.dp, Color.White, rowShape)
+                                    } else {
+                                        Modifier
+                                    },
+                                )
                                 .clickable {
                                     picked = if (sel) picked - card.seriesId else picked + card.seriesId
                                 }
-                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                                .padding(
+                                    horizontal = if (isTv) 18.dp else 16.dp,
+                                    vertical = if (isTv) 12.dp else 10.dp,
+                                ),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             // 封面必须留着：只看标题很难判断是哪部剧（同一部剧常有多个季/合集）
                             Box(
                                 Modifier
-                                    .width(48.dp)
+                                    .width(if (isTv) 56.dp else 48.dp)
                                     .aspectRatio(0.72f)
                                     .clip(RoundedCornerShape(6.dp))
                                     .background(CoverPlaceholder),
@@ -390,7 +431,7 @@ fun FollowReserveScreen(
                             Text(
                                 card.title,
                                 color = TextMain,
-                                fontSize = 15.sp,
+                                fontSize = if (isTv) 18.sp else 15.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
@@ -398,7 +439,7 @@ fun FollowReserveScreen(
                             Text(
                                 if (sel) "已选" else "选择",
                                 color = if (sel) Red else TextDim,
-                                fontSize = 12.sp,
+                                fontSize = if (isTv) 16.sp else 12.sp,
                             )
                         }
                         return@listItems
@@ -501,48 +542,43 @@ internal fun LibraryRow(
         Spacer(Modifier.width(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (playable) {
-                Box(
-                    Modifier
-                        .height(if (isTv) 42.dp else 32.dp)
-                        .clip(RoundedCornerShape(if (isTv) 21.dp else 16.dp))
-                        .background(Red)
-                        .clickable { onPlay() }
-                        .padding(horizontal = if (isTv) 24.dp else 18.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text("播放", color = Color.White, fontSize = if (isTv) 15.sp else 13.sp, fontWeight = FontWeight.Medium)
-                }
+                ListPillButton(
+                    text = "播放",
+                    onClick = onPlay,
+                    fillColor = Red,
+                    contentColor = Color.White,
+                    fontWeight = FontWeight.Medium,
+                    padHeight = 32.dp,
+                    padPadH = 18.dp,
+                    padFontSize = 13.sp,
+                    tvPadH = 24.dp,
+                )
             } else if (onToggleReserve != null) {
                 // 待上线：显示预约状态，可直接取消（依写后校验结果回滚/移除）
-                Box(
-                    Modifier
-                        .height(if (isTv) 42.dp else 32.dp)
-                        .clip(RoundedCornerShape(if (isTv) 21.dp else 16.dp))
-                        .background(if (reserveState) Color(0x14FFFFFF) else Red)
-                        .clickable { onToggleReserve() }
-                        .padding(horizontal = if (isTv) 24.dp else 18.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        if (reserveState) "已预约（取消）" else "预约",
-                        color = if (reserveState) Color(0xE6FFFFFF) else Color.White,
-                        fontSize = if (isTv) 15.sp else 13.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
-                }
+                ListPillButton(
+                    text = if (reserveState) "已预约（取消）" else "预约",
+                    onClick = { onToggleReserve() },
+                    fillColor = if (reserveState) Color(0x14FFFFFF) else Red,
+                    contentColor = if (reserveState) Color(0xE6FFFFFF) else Color.White,
+                    borderColor = if (reserveState && isTv) Color(0x33FFFFFF) else null,
+                    fontWeight = FontWeight.Medium,
+                    padHeight = 32.dp,
+                    padPadH = 18.dp,
+                    padFontSize = 13.sp,
+                    tvPadH = 24.dp,
+                )
             }
-            Box(
-                Modifier
-                    .height(if (isTv) 42.dp else 32.dp)
-                    .clip(RoundedCornerShape(if (isTv) 21.dp else 16.dp))
-                    .background(Color(0x14FFFFFF))
-                    .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(if (isTv) 21.dp else 16.dp))
-                    .clickable { onDetail() }
-                    .padding(horizontal = if (isTv) 24.dp else 18.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text("详情", color = Color(0xE6FFFFFF), fontSize = if (isTv) 15.sp else 13.sp)
-            }
+            ListPillButton(
+                text = "详情",
+                onClick = onDetail,
+                fillColor = Color(0x14FFFFFF),
+                contentColor = Color(0xE6FFFFFF),
+                borderColor = Color(0x33FFFFFF),
+                padHeight = 32.dp,
+                padPadH = 18.dp,
+                padFontSize = 13.sp,
+                tvPadH = 24.dp,
+            )
         }
     }
 }
@@ -550,10 +586,11 @@ internal fun LibraryRow(
 /** 预约页的分组标题。 */
 @Composable
 internal fun GroupTitle(text: String, color: Color) {
+    val isTv = Store.appContext.packageName.endsWith("nativeapp")
     Text(
         text,
         color = color,
-        fontSize = 14.sp,
+        fontSize = if (isTv) 16.sp else 14.sp,
         fontWeight = FontWeight.Bold,
         modifier = Modifier.padding(top = 6.dp, bottom = 2.dp),
     )
