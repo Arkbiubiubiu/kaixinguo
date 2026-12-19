@@ -35,12 +35,15 @@ val buildPairBase = (findProperty("pairBase") as String?)?.trim().orEmpty()
 
 // 版本号唯一来源：发版只改这一行，packageVersion 和代码里的 BuildInfo 都从这里生成。
 // tools/release.py 可用 -PpcVersion 覆盖，源码仍是默认值。
-val pcVersion = (findProperty("pcVersion") as String?)?.trim()?.takeIf { it.isNotEmpty() } ?: "1.2.171"
+val pcVersion = (findProperty("pcVersion") as String?)?.trim()?.takeIf { it.isNotEmpty() } ?: "1.2.172"
 val pcCode = pcVersion.split('.').let { it[0].toInt() * 10000 + it[1].toInt() * 100 + it[2].toInt() }
 
 val generateBuildDefaults = tasks.register("generateBuildDefaults") {
     val outDir = layout.buildDirectory.dir("generated/defaults")
     outputs.dir(outDir)
+    // 私有参数来自 -P，不能只凭输出文件时间戳判 UP-TO-DATE；否则上一次公开编译留下的空配置
+    // 会让正式包跳过生成，丢掉多入口/构建值。这个任务很小，每次构建都重新生成。
+    outputs.upToDateWhen { false }
     val pb = buildPlayBases
     val pt = buildPlayToken
     val su = buildSignUrl

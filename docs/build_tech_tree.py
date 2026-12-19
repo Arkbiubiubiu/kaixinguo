@@ -57,7 +57,7 @@ N = [
     dict(id="D-LOG", layer="L2", name="客户端日志", summary="本地日志、脱敏、上传到 /api/clientlog。", files=["ClientLog.kt", "LogUploader.kt"]),
 
     # L3 core
-    dict(id="C-API", layer="L3", name="API / 签名 / 缓存", summary="所有上游内容接口、服务器代取、取流、历史、书架、评论、弹幕、缓存。两份物理副本，修改必须同步。", files=["android/core/src/main/kotlin/com/hongguotv/pad/Api.kt", "src/main/kotlin/com/hongguotv/pad/Api.kt"]),
+    dict(id="C-API", layer="L3", name="API / 签名 / 缓存", summary="所有上游内容接口、服务器代取、取流、历史、书架、评论、弹幕、缓存。两份物理副本，修改必须同步。PC 1.2.172：`/api/playinfo` 某入口返回 5xx 时继续尝试其余入口，全部失败才快速结束，不再被主入口 502 卡死。", files=["android/core/src/main/kotlin/com/hongguotv/pad/Api.kt", "src/main/kotlin/com/hongguotv/pad/Api.kt"]),
     dict(id="C-SIGN", layer="L3", name="本机签名", summary="生成上游要求的签名头/设备头（Argus/Gorgon/Helios/AesV3）。", files=["LocalSign.kt", "sign/Argus.kt", "sign/Gorgon.kt", "sign/Helios.kt"]),
     dict(id="C-MODEL", layer="L3", name="模型 / 小缓存", summary="SeriesCard/SeriesDetail/Episode/PlayTier；详情 LRU 60；榜单元数据兜底。", files=["Models.kt", "DetailCache.kt", "RankMetaFallback.kt"]),
     dict(id="C-MEDIA", layer="L3", name="CENC 解密", summary="解析 MP4 样本表、派生内容密钥、AES-CTR 解密。PC/Android 逐字一致。", files=["MediaCrypto.kt"]),
@@ -76,7 +76,7 @@ N = [
     dict(id="X-AN-GO", layer="L4", name="Android 本机取流", summary="gomobile Go 绑定，本机签名/取流兜底；LocalResolverProvider。", files=["DeviceResolver.kt", "libs/openhongguo.jar"]),
     dict(id="X-AN-CACHE", layer="L4", name="Android 缓存/预载", summary="刷剧首屏磁盘缓存 24h；后 5 部只拉详情、最近 2 部完整预载（回档 2.2.203 口径）。", files=["FeedCache.kt", "FeedPreload.kt"]),
     dict(id="X-AN-UPD", layer="L4", name="Android 平台服务", summary="APK 清单/ABI 选择/下载/sha/安装、日志上传。", files=["Updater.kt", "LogUploader.kt", "UpdateProvider.kt"]),
-    dict(id="X-BUILD", layer="L4", name="构建 / 签名 / 参数", summary="版本号、私有 -P 参数、flavor、ABI 拆分、MSI、签名。", files=["build.gradle.kts 两端", "tools/release.py"]),
+    dict(id="X-BUILD", layer="L4", name="构建 / 签名 / 参数", summary="版本号、私有 -P 参数、flavor、ABI 拆分、MSI、签名。PC 的 BuildDefaults 生成任务每次强制重跑，避免 Gradle 将空配置误判 UP-TO-DATE；release.py 对私有 -P 参数日志脱敏。", files=["build.gradle.kts 两端", "tools/release.py"]),
 
     # L5 server
     dict(id="V-DUAL", layer="L5", name="双协议网关", summary="/api/admin* 反代 8080（静态/看板），其余 /api/* 与 /sign 反代 8082（内容 API）；静态/官网；/get/* 302 到下载节点；**静态 Range 支持 keep-alive**（播放器连续 Range 不再每条重建 TLS）。", files=["/opt/hgtv-update/dual_server.py", "8081/TLS"]),
@@ -710,7 +710,7 @@ aside{width:310px;flex:0 0 auto;border-right:1px solid var(--line);display:flex;
   <div class="brand"><b>开心果 · 架构世界树</b><span>改前查上下游 · 改后同步这棵树</span></div>
   <input id="q" placeholder="搜索节点 / ID / 文件…  （按 / 聚焦）">
   <div class="tabs"><button id="tabExplore" class="on">探索</button><button id="tabBoard">全景</button><button id="tabReview">评审</button><button id="tabRefactor">合并/拆分</button><button id="tabPlan">修复顺序</button></div>
-  <div class="meta"><span><b id="nCount">0</b> 节点</span><span><b id="eCount">0</b> 条边</span><span><b>PC 1.2.171</b> / <b>Android 2.2.295</b></span></div>
+  <div class="meta"><span><b id="nCount">0</b> 节点</span><span><b id="eCount">0</b> 条边</span><span><b>PC 1.2.172</b> / <b>Android 2.2.295</b></span></div>
 </header>
 <main>
   <aside>

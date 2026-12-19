@@ -607,7 +607,7 @@ object Api {
         // 以前重试 3 次、每次可能耗 6 秒以上，一次坏片源能把刷剧首屏拖成 20~40 秒；
         // 快速失败后交给上层「跳下一部」反而体感更好。
         for (attempt in 0 until 2) {
-            var serverFault = false
+            var sawServerFault = false
             for (base in serverBases()) {
                 val data = requestPlayInfo(base, body, rid)
                 if (data != null) {
@@ -616,14 +616,14 @@ object Api {
                 }
                 // 已排进转码 job：立即返回，让预取线程去轮询，不要在这里空转重试
                 if (pendingJobs.containsKey(vid)) return null
-                // 5xx 是服务器/上游自身故障：换地址、再重试都只会让用户多等，
-                // 记下原因立刻回去走本机直连兜底
+                // 5xx 时先继续试完其余入口；全部失败后不要立刻再空转一轮。
+                // 以前这里直接 break，主入口 502 时其余健康入口根本没机会接管。
                 if (lastPlayError?.startsWith("HTTP 5") == true) {
-                    serverFault = true
-                    break
+                    sawServerFault = true
+                    continue
                 }
             }
-            if (serverFault) break
+            if (sawServerFault) break
             if (attempt == 0) Thread.sleep(300)
         }
         return null

@@ -3,7 +3,7 @@
 > **维护铁律**：每次改动软件（任何模块 / 参数 / 流程）都必须同步更新本树对应节点，并重跑 `docs/build_tech_tree.py` + `tools/check_tree.py` 并 scp `tech-tree.html` 到 `/srv/hgtv-update/`，保证这棵树永远等于最新、最准。**三处同步铁律：每一次更新/动作/修改/优化/发版后，本机工作区 ↔ GitHub（commit+push，HEAD==origin/main）↔ 服务器 /srv/hgtv-update（scp 后回读 sha256）必须是同一份。**
 
 > 基线：2026-12-19
-> PC 1.2.171 · Android 2.2.295（Pad/TV 同一套源码）· 服务端 8080(static/admin)/8082(api)/8081(dual)/9110/9118
+> PC 1.2.172 · Android 2.2.295（Pad/TV 同一套源码）· 服务端 8080(static/admin)/8082(api)/8081(dual)/9110/9118
 >
 > HTML 由 `docs/build_tech_tree.py` 生成；改完节点/边后运行它重新生成 `tech-tree.html`。
 > 修复顺序见 `docs/REMEDIATION_PLAN.md`，线上在运行看板「架构世界树 → 修复顺序」。
@@ -129,7 +129,7 @@
 
 | ID | 节点 | 关键文件 | 职责 | 上游 | 下游 |
 |---|---|---|---|---|---|
-| `C-API` | API/签名/缓存 | `android/core/.../Api.kt` **和** `src/main/kotlin/com/hongguotv/pad/Api.kt` | 所有上游内容接口、服务器代取、取流、历史、书架、评论、弹幕、缓存 | 所有 `D-*` | `C-SIGN`, `V-SERVE`, `V-PLAYINFO`, `U-CONTENT` |
+| `C-API` | API/签名/缓存 | `android/core/.../Api.kt` **和** `src/main/kotlin/com/hongguotv/pad/Api.kt` | 所有上游内容接口、服务器代取、取流、历史、书架、评论、弹幕、缓存；PC 1.2.172 起 `/api/playinfo` 某入口 5xx 时继续尝试其余入口 | 所有 `D-*` | `C-SIGN`, `V-SERVE`, `V-PLAYINFO`, `U-CONTENT` |
 | `C-SIGN` | 本机签名 | `LocalSign.kt`, `sign/Argus.kt`, `Gorgon.kt`, `Helios.kt`, `Medusa.kt`, `AesV3.kt`, `Signer.kt` | 生成上游要求的签名头/设备头 | `C-API` | `U-PASSPORT`/上游接口 |
 | `C-MODEL` | 模型/小缓存 | `Models.kt`, `DetailCache.kt`, `RankMetaFallback.kt` | `SeriesCard`/`SeriesDetail`/`Episode`/`PlayTier`，详情 LRU 60，榜单兜底 | 所有 UI/领域 | `C-API` |
 | `C-MEDIA` | CENC 解密 | `MediaCrypto.kt`（两端逐字一致） | 解析 MP4 样本表、派生内容密钥、AES-CTR 解密 | `C-PROXY`, `R-TRANSCODE` 的 Java 副本 | 上游加密 MP4 |
@@ -644,7 +644,7 @@ flowchart LR
 
 ## 9. 版本基线
 
-- PC：`1.2.171`（`build.gradle.kts` 的 `pcVersion`）
+- PC：`1.2.172`（`build.gradle.kts` 的 `pcVersion`）
 - Android：`2.2.295`（`android/pad/build.gradle.kts` 的 `versionCode=415`）
 - 服务端：`hgtv-update`（8080）、`dual-server`（8081）、`streamsrv`（9110）、`oroplay`（9118）
 - 公网：小请求走樱花 `dl.fabao.xin:44468`；转码大文件走 CF `tc.fabao.xin`；官网/看板 `hgtv.fabao.xin` / `kxg.fabao.xin`（frp-bar 自签已关、cpolar 已删）
@@ -691,7 +691,7 @@ flowchart LR
 | L2 | `D-SETTINGS` | 设置 / 缓存 | 播放设置、服务配置、缓存清理、关于/更新入口。 |
 | L2 | `D-UPDATE` | 更新 | 检查清单、下载、sha256、安装/重启。 |
 | L2 | `D-LOG` | 客户端日志 | 本地日志、脱敏、上传到 /api/clientlog。 |
-| L3 | `C-API` | API / 签名 / 缓存 | 所有上游内容接口、服务器代取、取流、历史、书架、评论、弹幕、缓存。两份物理副本，修改必须同步。 |
+| L3 | `C-API` | API / 签名 / 缓存 | 所有上游内容接口、服务器代取、取流、历史、书架、评论、弹幕、缓存。两份物理副本，修改必须同步。PC 1.2.172：`/api/playinfo` 某入口返回 5xx 时继续尝试其余入口，全部失败才快速结束，不再被主入口 502 卡死。 |
 | L3 | `C-SIGN` | 本机签名 | 生成上游要求的签名头/设备头（Argus/Gorgon/Helios/AesV3）。 |
 | L3 | `C-MODEL` | 模型 / 小缓存 | SeriesCard/SeriesDetail/Episode/PlayTier；详情 LRU 60；榜单元数据兜底。 |
 | L3 | `C-MEDIA` | CENC 解密 | 解析 MP4 样本表、派生内容密钥、AES-CTR 解密。PC/Android 逐字一致。 |
@@ -708,7 +708,7 @@ flowchart LR
 | L4 | `X-AN-GO` | Android 本机取流 | gomobile Go 绑定，本机签名/取流兜底；LocalResolverProvider。 |
 | L4 | `X-AN-CACHE` | Android 缓存/预载 | 刷剧首屏磁盘缓存 24h；后 5 部只拉详情、最近 2 部完整预载（回档 2.2.203 口径）。 |
 | L4 | `X-AN-UPD` | Android 平台服务 | APK 清单/ABI 选择/下载/sha/安装、日志上传。 |
-| L4 | `X-BUILD` | 构建 / 签名 / 参数 | 版本号、私有 -P 参数、flavor、ABI 拆分、MSI、签名。 |
+| L4 | `X-BUILD` | 构建 / 签名 / 参数 | 版本号、私有 -P 参数、flavor、ABI 拆分、MSI、签名。PC 的 BuildDefaults 生成任务每次强制重跑，避免 Gradle 将空配置误判 UP-TO-DATE；release.py 对私有 -P 参数日志脱敏。 |
 | L5 | `V-DUAL` | 双协议网关 | /api/admin* 反代 8080（静态/看板），其余 /api/* 与 /sign 反代 8082（内容 API）；静态/官网；/get/* 302 到下载节点；**静态 Range 支持 keep-alive**（播放器连续 Range 不再每条重建 TLS）。 |
 | L5 | `V-SERVE` | 静态 / 看板进程 | ROLE=static（8080）：静态 Range、/admin、/api/admin*；其余 /api/* 反代 V-API。看板重启不影响取流。 |
 | L5 | `V-API` | 内容 API 进程 | ROLE=api（8082）：fetch/sign/playinfo/history/heat/rankmeta/seasons/flags/transcode；不提供静态和看板。 |
