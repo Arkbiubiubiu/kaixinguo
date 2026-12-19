@@ -74,10 +74,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
@@ -116,6 +121,7 @@ fun RecordsScreen(
 private class HistPageMsg(val items: List<JSONObject>, val isLast: Boolean)
 private class HistLegacyMsg(val items: List<JSONObject>)
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @Composable
 internal fun HistoryTab(filter: Int, setFilter: (Int) -> Unit, onPlay: (String, Int, Long) -> Unit, onOpen: (String) -> Unit) {
     // 不预显任何旧数据：rows 置空、先转圈；等最新官方第1页(+桶) merge 出结果再显示。
@@ -139,14 +145,18 @@ internal fun HistoryTab(filter: Int, setFilter: (Int) -> Unit, onPlay: (String, 
         // 合并一律用 App.state.mergeHistory(累计官方 + 自建桶)，规则与 historySync 完全一致，
         // 所以最终集合 == 现在 historySync（只是分几批显示真实官方数据，不是旧缓存快照）。
         val channel = kotlinx.coroutines.channels.Channel<Any>(kotlinx.coroutines.channels.Channel.UNLIMITED)
-        launch(Dispatchers.IO) {
+        launch {
             var legacy: List<JSONObject> = emptyList()
-            val legJob = launch(Dispatchers.IO) {
-                legacy = runCatching { Api.historyLegacy() }.getOrDefault(emptyList())
+            val legJob = launch {
+                legacy = runInterruptible(Dispatchers.IO) {
+                    runCatching { Api.historyLegacy() }.getOrDefault(emptyList())
+                }
             }
-            runCatching {
-                Api.officialHistoryIncremental(3) { items, _ ->
-                    channel.trySend(HistPageMsg(items, false))
+            runInterruptible(Dispatchers.IO) {
+                runCatching {
+                    Api.officialHistoryIncremental(3) { items, _ ->
+                        channel.trySend(HistPageMsg(items, false))
+                    }
                 }
             }
             legJob.join()
@@ -179,9 +189,23 @@ internal fun HistoryTab(filter: Int, setFilter: (Int) -> Unit, onPlay: (String, 
         loading = false
         // 老数据里 cover 为空顺手补一次（保持原行为）
         if (rows.any { it.optString("cover").isEmpty() }) {
-            val fixed = withContext(Dispatchers.IO) { runCatching { HistoryApi.backfillCovers() }.getOrDefault(0) }
+            val fixed = runInterruptible(Dispatchers.IO) {
+                runCatching { HistoryApi.backfillCovers() }.getOrDefault(0)
+            }
             if (fixed > 0) {
-                rows.diffUpdate(Store.history()) { it.optString("seriesId") }
+                // 只回填刚补到的封面，不能用本地历史整体替换刚拉下来的官方最新行。
+                val coverById = Store.history().associate {
+                    it.optString("seriesId") to it.optString("cover")
+                }
+                for (i in rows.indices) {
+                    val row = rows[i]
+                    val id = row.optString("seriesId")
+                    if (row.optString("cover").isEmpty()) {
+                        coverById[id]?.takeIf { it.isNotBlank() }?.let { cover ->
+                            rows[i] = JSONObject(row.toString()).put("cover", cover)
+                        }
+                    }
+                }
             }
         }
     }
@@ -251,9 +275,11 @@ internal fun HistoryTab(filter: Int, setFilter: (Int) -> Unit, onPlay: (String, 
                             rows.clear()
                             Store.clearHistory()
                             if (Store.loggedIn) {
-                                scope.launch(Dispatchers.IO) {
-                                    runCatching { Api.deleteOfficialHistory(ids) }
-                                    runCatching { HistoryApi.delete(ids) }
+                                scope.launch {
+                                    runInterruptible(Dispatchers.IO) {
+                                        runCatching { Api.deleteOfficialHistory(ids) }
+                                        runCatching { HistoryApi.delete(ids) }
+                                    }
                                 }
                             }
                         }
@@ -294,9 +320,11 @@ internal fun HistoryTab(filter: Int, setFilter: (Int) -> Unit, onPlay: (String, 
                     // 只删前者的话，下次同步官方又返回，用户眼里就是"删了又回来"。
                     if (Store.loggedIn) {
                         val ids = picked.toList()
-                        scope.launch(Dispatchers.IO) {
-                            runCatching { Api.deleteOfficialHistory(ids) }
-                            runCatching { HistoryApi.delete(ids) }
+                        scope.launch {
+                            runInterruptible(Dispatchers.IO) {
+                                runCatching { Api.deleteOfficialHistory(ids) }
+                                runCatching { HistoryApi.delete(ids) }
+                            }
                         }
                     }
                     picked = emptySet()
@@ -445,49 +473,51 @@ internal fun cardFromHistory(row: JSONObject): SeriesCard? {
     )
 }
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @Composable
 internal fun ShelfTab(key: String, onOpen: (String) -> Unit) {
-    // 收藏/点赞按 key 缓存：从详情返回不再清空重拉，滚动位置才能保住
-    val cards = if (key == Store.KEY_FAVORITE) UiMemo.favoriteCards else UiMemo.likeCards
-    var loading by remember { mutableStateOf(cards.isEmpty()) }
-    var syncing by remember { mutableStateOf(false) }
-    var reload by remember { mutableStateOf(0) }
-    var cloudFailed by remember { mutableStateOf(false) }
+    // 卡片只属于本次进入页面；返回位置由 UiMemo.shelfGrid 保留。
+    val cards = remember(key) { mutableStateListOf<SeriesCard>() }
+    var loading by remember(key) { mutableStateOf(true) }
+    var syncing by remember(key) { mutableStateOf(false) }
+    var reload by remember(key) { mutableStateOf(0) }
+    var cloudFailed by remember(key) { mutableStateOf(false) }
 
     LaunchedEffect(key, reload) {
-        val at = if (key == Store.KEY_FAVORITE) UiMemo.favoriteAt else UiMemo.likeAt
-        if (reload == 0 && cards.isNotEmpty() &&
-            System.currentTimeMillis() - at < UiMemo.RETURN_TTL_MS
-        ) {
-            // 在详情页取消收藏/点赞后返回：本地集合已经变了，列表同步剔除
-            val ids = Store.ids(key).toSet()
-            cards.retainAll { it.seriesId in ids }
-            loading = false
-            return@LaunchedEffect
-        }
         if (reload > 0) syncing = true
         loading = true
         cards.clear()
-        Store.ids(key).forEach { id -> Store.card(key, id)?.let { cards.add(it) } }
         cloudFailed = false
         if (key == Store.KEY_FAVORITE && Store.loggedIn) {
-            // 收藏以云端为准：别的设备上取消了收藏，这里不该还留着。
-            // 拉取失败（getOrNull()==null）时保留本地，避免网络抖动把列表清空。
-            val cloud = withContext(Dispatchers.IO) { runCatching { Api.cloudShelf() }.getOrNull() }
-            if (cloud != null) {
+            // 登录态收藏以云端本次响应为准；失败只给重试，不拿旧本地列表冒充最新。
+            val result = runInterruptible(Dispatchers.IO) { runCatching { Api.cloudShelf() } }
+            result.onSuccess { cloud ->
                 cards.clear()
                 cards.addAll(cloud)
                 Store.replaceCards(Store.KEY_FAVORITE, cloud)
-            } else {
+            }.onFailure {
                 cloudFailed = true
             }
+        } else {
+            val ids = Store.ids(key).distinct()
+            val fresh = coroutineScope {
+                ids.chunked(4).flatMap { chunk ->
+                    chunk.map { id ->
+                        async {
+                            runInterruptible(Dispatchers.IO) {
+                                runCatching {
+                                    Api.fetchSeriesDetailFresh(id)?.let(Api::cardOfDetail)
+                                }.getOrNull()
+                            }
+                        }
+                    }.awaitAll()
+                }
+            }
+            cards.addAll(fresh.filterNotNull())
+            if (fresh.any { it == null }) cloudFailed = true
         }
         loading = false
         syncing = false
-        if (cards.isNotEmpty()) {
-            if (key == Store.KEY_FAVORITE) UiMemo.favoriteAt = System.currentTimeMillis()
-            else UiMemo.likeAt = System.currentTimeMillis()
-        }
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -500,12 +530,21 @@ internal fun ShelfTab(key: String, onOpen: (String) -> Unit) {
                 OutlinePill(
                     if (syncing) "刷新中…" else "刷新云端（${cards.size}）",
                     enabled = !syncing && Store.loggedIn,
-                ) { reload++ }
+                ) {
+                    loading = true
+                    cards.clear()
+                    reload++
+                }
             }
         }
         when {
             loading -> StatusBox(loading = true, error = null)
-            cards.isEmpty() && cloudFailed -> StatusBox(loading = false, error = "收藏没加载出来（网络问题）", onRetry = { reload++ })
+            cloudFailed -> StatusBox(
+                loading = false,
+                error = if (key == Store.KEY_FAVORITE) "收藏没加载出来（网络问题）"
+                else "点赞列表没加载出来（网络问题）",
+                onRetry = { loading = true; reload++ },
+            )
             cards.isEmpty() -> StatusBox(
                 loading = false, error = null, empty = true,
                 emptyText = if (key == Store.KEY_LIKE) "在播放页点❤，点过赞的剧会出现在这里"

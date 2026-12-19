@@ -34,7 +34,6 @@ object AccountApi {
     fun shelfIds(): Set<String> = Api.shelfIds()
     fun reserveIds(): Set<String> = Api.reserveIds()
     fun reserveList(): List<SeriesCard> = Api.reserveList()
-    fun reserveListCached(): List<SeriesCard> = Api.reserveListCached()
     fun followList(): List<SeriesCard> = Api.followList()
     fun followUpdates(cursor: String = ""): FollowUpdatePage = Api.followUpdates(cursor)
     fun reserveToggle(seriesId: String, on: Boolean): Boolean = Api.reserveToggle(seriesId, on)

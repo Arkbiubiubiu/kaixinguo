@@ -90,7 +90,7 @@
 **为什么现在**：后面要改历史字段和取流响应；如果缓存没有 schema 版本，旧结构会继续命中，表现成“代码改了线上还是旧的”。
 
 **本阶段事项**：
-- relay/playinfo/streamsrv/tierCache/DetailCache/FeedCache/heat 的 key 加 schemaVersion
+- relay/playinfo/streamsrv/tierCache/DetailCache/heat 的 key 加 schemaVersion
 - 每层明确 TTL 和失效 owner；部署时 bump 版本或清对应层
 - history/progress/room JSON 加 version 字段；写迁移脚本，保留一版旧 reader
 - 看板展示各层缓存命中率与版本分布

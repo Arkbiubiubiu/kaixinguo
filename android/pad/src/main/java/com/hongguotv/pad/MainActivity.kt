@@ -8,6 +8,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -22,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import kotlinx.coroutines.launch
 
 /**
  * 「App 是不是在前台」。
@@ -93,17 +95,12 @@ class MainActivity : ComponentActivity() {
         App.deviceCdid = BuildConfig.DEVICE_CDID
         // 配对服务网关：优先构建注入 -PpairBase；缺省回落公网 BASE（与 PC 同步）
         App.pairBase = BuildConfig.PAIR_BASE.ifBlank { "https://dl.fabao.xin:44468" }
-        // 公告+强更：后台拉 notice.json（多 base 回退，失败静默，不影响主流程）
-        Thread { runCatching { NoticeCenter.load() } }
-            .apply { isDaemon = true; name = "notice-load" }.start()
-        FeedCache.init(this)
+        FreshHomeBootstrap.prime(preferredHomeTab().tabType)
         // 本机取流：Go 绑定（随 APK 打包），没有配置服务器时用它。
         // 初始化要加载 .so + Core.touch()，TV 上实测明显拖慢冷启动 —— 放后台线程，
         // 播放器真正取流前（至少几秒后）早就绪；DeviceResolver.play 里另有等待兜底。
         Thread({ DeviceResolver.init(this) }, "resolver-init").start()
         LocalResolverProvider.play = { vid, want -> DeviceResolver.play(vid, want) }
-        // 服务端功能开关：后台拉，失败保持默认旧路径
-        Thread { runCatching { Api.fetchFlags() } }.apply { isDaemon = true; name = "flags-init" }.start()
         setContent {
             // 先把「启动画面」这一帧画上去，再做完整界面的首次组合：
             // 电视上冷启动 Compose 首帧要好几秒（实测 Displayed +10~11s），
@@ -144,8 +141,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        // 云端历史合并留在后台做，不挡界面
-        Api.historySyncAsync()
+        lifecycleScope.launch {
+            FreshHomeBootstrap.awaitFirstFresh()
+            Api.historySyncAsync()
+        }
     }
 }
 

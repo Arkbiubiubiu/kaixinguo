@@ -74,45 +74,41 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @Composable
 fun CreatorScreen(
     userId: String,
     onBack: () -> Unit,
     onOpen: (String) -> Unit,
 ) {
-    // 详情 → 演职员 → 作品详情 → 返回：资料/作品/滚动都放 UiMemo，回页不重拉
-    val same = UiMemo.creatorId == userId
-    var profile by remember { mutableStateOf(if (same) UiMemo.creatorProfile else null) }
-    val works = remember {
-        mutableStateListOf<SeriesCard>().apply { if (same) addAll(UiMemo.creatorWorks) }
-    }
-    var loading by remember { mutableStateOf(profile == null && works.isEmpty()) }
+    // 每次进入都拉最新资料/作品；UiMemo 只保留上次 userId（决定换人时回顶部）和滚动。
+    var profile by remember(userId) { mutableStateOf<CreatorProfileInfo?>(null) }
+    val works = remember(userId) { mutableStateListOf<SeriesCard>() }
+    var loading by remember(userId) { mutableStateOf(true) }
     // 接口异常（不是"没有作品"）：要区分开，别把失败显示成空列表
-    var loadError by remember { mutableStateOf(false) }
+    var loadError by remember(userId) { mutableStateOf(false) }
+    var reload by remember(userId) { mutableStateOf(0) }
 
-    LaunchedEffect(userId) {
-        if (same && (profile != null || works.isNotEmpty()) &&
-            System.currentTimeMillis() - UiMemo.creatorAt < UiMemo.RETURN_TTL_MS
-        ) {
-            loading = false
-            return@LaunchedEffect
-        }
-        val changed = !same
-        if (changed) {
-            works.clear()
-            profile = null
+    LaunchedEffect(userId, reload) {
+        val samePerson = UiMemo.creatorId == userId
+        works.clear()
+        profile = null
+        loading = true
+        loadError = false
+        if (!samePerson) {
+            UiMemo.creatorId = userId
             runCatching { UiMemo.creatorGrid.requestScrollToItem(0) }
         }
-        loading = true
-        val p = withContext(Dispatchers.IO) { runCatching { Api.creatorProfile(userId) }.getOrNull() }
+        val p = runInterruptible(Dispatchers.IO) { runCatching { Api.creatorProfile(userId) }.getOrNull() }
         profile = p
         // 作品列表：按 cursor 翻页拉全（每页 18 部）。
         // 只拉第一页的话，出品方这种十几二十部的账号会少一大截。
@@ -121,7 +117,7 @@ fun CreatorScreen(
         var guard = 0
         var failed = false
         while (guard++ < 12) {
-            val page = withContext(Dispatchers.IO) {
+            val page = runInterruptible(Dispatchers.IO) {
                 runCatching { Api.creatorWorks(userId, cursor) }.getOrNull()
             }
             if (page == null) { failed = true; break }
@@ -136,7 +132,7 @@ fun CreatorScreen(
         // 不能悄悄给个搜索缩水结果（之前出品方只显示 4 部就是被这条吞掉的）。
         val name = p?.name.orEmpty()
         if (w.isEmpty() && !failed && name.isNotBlank() && !name.startsWith("用户")) {
-            w = withContext(Dispatchers.IO) {
+            w = runInterruptible(Dispatchers.IO) {
                 runCatching { Api.searchPage(name, 0, "", "11").cards }
                     .getOrDefault(emptyList())
                     .filter { it.episodeCount > 0 }
@@ -146,10 +142,6 @@ fun CreatorScreen(
         works.addAll(w)
         loadError = failed && w.isEmpty()
         loading = false
-        UiMemo.creatorId = userId
-        UiMemo.creatorProfile = p
-        UiMemo.creatorWorks = works.toList()
-        UiMemo.creatorAt = System.currentTimeMillis()
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -163,6 +155,7 @@ fun CreatorScreen(
             loadError -> StatusBox(
                 loading = false,
                 error = "作品列表没加载出来（接口异常）",
+                onRetry = { loading = true; reload++ },
             )
             works.isEmpty() -> StatusBox(
                 loading = false, error = null, empty = true,

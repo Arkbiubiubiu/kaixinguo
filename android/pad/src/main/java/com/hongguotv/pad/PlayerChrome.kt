@@ -377,7 +377,12 @@ fun PlayerChrome(
                 PlayerMenu.More -> PanelSurface(180.dp) {
                     PanelTitle("更多")
                     if (onComments != null) {
-                        MenuRow("评论", checked = false, tv = isTv) {
+                        MenuRow(
+                            "评论",
+                            checked = false,
+                            tv = isTv,
+                            focusRequester = panelFirst,
+                        ) {
                             onComments()
                             onMenu(PlayerMenu.None)
                         }
@@ -386,7 +391,7 @@ fun PlayerChrome(
                         if (fav) "已收藏" else "收藏",
                         checked = fav,
                         tv = isTv,
-                        focusRequester = panelFirst,
+                        focusRequester = if (onComments == null) panelFirst else null,
                     ) {
                         onToggleFav()
                         onMenu(PlayerMenu.None)

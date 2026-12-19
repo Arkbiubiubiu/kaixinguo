@@ -74,15 +74,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @Composable
 fun RankScreen(
     onOpen: (SeriesCard) -> Unit,
@@ -90,31 +94,46 @@ fun RankScreen(
     onCreator: (String) -> Unit = {},
 ) {
     val tabs = remember { mutableStateListOf<RankTabsel>() }
-    // 初始化自 RankMemo/UiMemo：进详情/播放再返回，保持上次选的大类、子榜和滚动位置
+    // 只从 RankMemo 恢复用户选中的大类/子榜/筛选；榜单内容每次进入都重新拉最新。
     var tabIdx by remember { mutableStateOf(RankMemo.tabIdx) }
     var subIdx by remember { mutableStateOf(RankMemo.subIdx) }
-    val cards = UiMemo.rankCards
+    val cards = remember { mutableStateListOf<SeriesCard>() }
     // 演员榜返回的是「人」，结构和剧集榜完全不同，单独一条列表
-    val persons = UiMemo.rankPersons
-    var loading by remember { mutableStateOf(cards.isEmpty() && persons.isEmpty()) }
+    val persons = remember { mutableStateListOf<RankPerson>() }
+    var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
-    var session by remember { mutableStateOf(UiMemo.rankSession) }
-    var offset by remember { mutableStateOf(UiMemo.rankOffset) }
-    var hasMore by remember { mutableStateOf(UiMemo.rankHasMore) }
+    var session by remember { mutableStateOf("") }
+    var offset by remember { mutableStateOf(0) }
+    var hasMore by remember { mutableStateOf(true) }
     var loadingMore by remember { mutableStateOf(false) }
     val rankList = UiMemo.rankList
     // 这一屏榜单数据真正的拉取时刻（0 = 还没拿到）。来自服务端返回的 age：
     // age 是「这份数据离从上游拉下来过去了多久」，所以真实时刻 = 现在 - age。
-    var dataAt by remember { mutableStateOf(UiMemo.rankDataAt) }
+    var dataAt by remember { mutableStateOf(0L) }
     // 榜单元数据（子榜的「N月N日已更新」）上次拉取时刻：挂着过夜时切榜要重拉，
     // 否则描述行一直停在昨天（PC 端同一时刻显示今天的日期，两端对不上）
-    var metaAt by remember { mutableStateOf(UiMemo.rankMetaAt) }
+    var metaAt by remember { mutableStateOf(0L) }
+    var reservedIds by remember {
+        mutableStateOf(if (Store.loggedIn) emptySet() else Store.ids(Store.KEY_RESERVE).toSet())
+    }
     // 服务器下发的筛选项与月榜。空串 = 不加这两个参数（等价于「总榜」/「当前榜」）
     var panelSel by remember { mutableStateOf(RankMemo.panelSel) }
     var monthSel by remember { mutableStateOf(RankMemo.monthSel) }
     var sheet by remember { mutableStateOf("") }
+    var rankRetry by remember { mutableStateOf(0) }
     val filterFocus = remember { FocusRequester() }
     val monthFocus = remember { FocusRequester() }
+    fun resetRankScroll() {
+        runCatching { rankList.requestScrollToItem(0) }
+    }
+    fun beginRankReload() {
+        loading = true
+        error = null
+        hasMore = true
+        cards.clear()
+        persons.clear()
+        resetRankScroll()
+    }
 
     // 选择变化就记下来，离开页面（进详情）时不会丢
     LaunchedEffect(tabIdx, subIdx, panelSel, monthSel) {
@@ -124,15 +143,41 @@ fun RankScreen(
         RankMemo.monthSel = monthSel
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(rankRetry) {
         // 榜单菜单由服务器下发（官方上新榜、改筛选项，这里不用改代码就能跟上）；
         // 拿不到会退回内置表，页面至少还能用
-        val t = withContext(Dispatchers.IO) { runCatching { Api.rankMeta() }.getOrDefault(emptyList()) }
+        val (t, reservedNow) = coroutineScope {
+            val meta = async {
+                runInterruptible(Dispatchers.IO) {
+                    runCatching { Api.rankMeta() }.getOrDefault(emptyList())
+                }
+            }
+            val reserved = async {
+                if (Store.loggedIn) {
+                    runInterruptible(Dispatchers.IO) {
+                        runCatching { Api.reserveIdsOrNull() }.getOrNull()
+                    }
+                } else {
+                    Store.ids(Store.KEY_RESERVE).toSet()
+                }
+            }
+            meta.await() to reserved.await()
+        }
+        if (reservedNow == null) {
+            loading = false
+            error = "收藏/预约状态没同步出来（网络问题）"
+            return@LaunchedEffect
+        }
         tabs.clear()
         tabs.addAll(t)
+        reservedIds = reservedNow
         metaAt = System.currentTimeMillis()
+        if (t.isEmpty()) {
+            loading = false
+            error = "榜单菜单没加载出来（网络问题）"
+            return@LaunchedEffect
+        }
         // 记忆里的下标可能因为上游改榜而越界：钳回去，别让页面卡在空分类上
-        if (tabs.isEmpty()) return@LaunchedEffect
         val ti = tabIdx.coerceIn(tabs.indices)
         if (ti != tabIdx) tabIdx = ti
         val subs = tabs[ti].subs
@@ -159,7 +204,6 @@ fun RankScreen(
     // key 里必须带 tabs.size：分类表是异步填的，首帧还是空。
     // 但**空分类时直接不发请求** —— 否则会先用空分类画一版「全站榜」，
     // 等分类到位再整页清空重来，列表闪一下、焦点也被打散。
-    var rankRetry by remember { mutableStateOf(0) }
     LaunchedEffect(tabIdx, subIdx, tabs.size, panelSel, monthSel, rankRetry) {
         if (tabs.isEmpty()) return@LaunchedEffect
         // 分类表刚加载/上游改榜：先等钳位 effect 把越界下标改回来
@@ -173,43 +217,28 @@ fun RankScreen(
             RankMemo.subIdx = si
             return@LaunchedEffect
         }
-        val key = "$tabIdx|$subIdx|$panelSel|$monthSel"
-        // 从详情/播放返回且榜单没变、数据还新鲜：保留列表、分页和滚动，不重拉
-        if (rankRetry == 0 && UiMemo.rankKey == key &&
-            (cards.isNotEmpty() || persons.isNotEmpty()) &&
-            System.currentTimeMillis() - UiMemo.rankAt < UiMemo.RETURN_TTL_MS
-        ) {
-            loading = false
-            return@LaunchedEffect
-        }
         // 挂着过夜再切榜：元数据超过 1 分钟就重拉一次，描述行别停在昨天
         if (System.currentTimeMillis() - metaAt > 60_000) {
-            val fresh = withContext(Dispatchers.IO) { runCatching { Api.rankMeta() }.getOrDefault(emptyList()) }
+            val fresh = runInterruptible(Dispatchers.IO) {
+                runCatching { Api.rankMeta() }.getOrDefault(emptyList())
+            }
             if (fresh.isNotEmpty()) {
                 tabs.clear()
                 tabs.addAll(fresh)
                 metaAt = System.currentTimeMillis()
-                UiMemo.rankMetaAt = metaAt
             }
         }
-        val changed = UiMemo.rankKey != key
         loading = true
         error = null
         hasMore = true
         session = ""
         offset = 0
         dataAt = 0L
-        // 换筛选/换月榜都是「换一份榜单」，从第 1 名看起；返回页面时不滚。
-        // 必须用 requestScrollToItem：此刻页面还在 loading、列表根本不在组合里，
-        // 用挂起版 scrollToItem 会一直等列表挂载，而列表又要等这次加载结束 —— 互相卡死。
-        if (changed) {
-            cards.clear()
-            persons.clear()
-            runCatching { rankList.requestScrollToItem(0) }
-        }
+        cards.clear()
+        persons.clear()
         // 演员大类走人员榜接口，别用解析剧集的那套（那样永远是空的，就是之前的「榜单加载失败」）
         if (tab?.id == "ranklist_celebrity") {
-            val list = withContext(Dispatchers.IO) {
+            val list = runInterruptible(Dispatchers.IO) {
                 runCatching { Api.rankActors(tab.id, sub?.id ?: "") }.getOrDefault(emptyList())
             }
             cards.clear()
@@ -218,16 +247,11 @@ fun RankScreen(
             if (persons.isEmpty()) error = "榜单加载失败"
             dataAt = System.currentTimeMillis()
             loading = false
-            if (persons.isNotEmpty()) {
-                UiMemo.rankKey = key
-                UiMemo.rankAt = System.currentTimeMillis()
-                UiMemo.rankDataAt = dataAt
-            }
             return@LaunchedEffect
         }
         persons.clear()
-        val page = withContext(Dispatchers.IO) {
-            runCatching { Api.rankCached(0, "", reqGenre, reqSub, panelSel, monthSel) }.getOrNull()
+        val page = runInterruptible(Dispatchers.IO) {
+            runCatching { Api.rank(0, "", reqGenre, reqSub, panelSel, monthSel) }.getOrNull()
         }
         cards.clear()
         if (page != null && page.cards.isNotEmpty()) {
@@ -236,12 +260,6 @@ fun RankScreen(
             offset = page.nextOffset
             hasMore = page.hasMore
             dataAt = System.currentTimeMillis() - (page.dataAgeSec * 1000).toLong()
-            UiMemo.rankKey = key
-            UiMemo.rankAt = System.currentTimeMillis()
-            UiMemo.rankSession = session
-            UiMemo.rankOffset = offset
-            UiMemo.rankHasMore = hasMore
-            UiMemo.rankDataAt = dataAt
         } else {
             error = "榜单加载失败"
         }
@@ -256,7 +274,7 @@ fun RankScreen(
                 if (loading || loadingMore || !hasMore || cards.isEmpty()) return@collect
                 if (last < cards.size - 3) return@collect
                 loadingMore = true
-                val page = withContext(Dispatchers.IO) {
+                val page = runInterruptible(Dispatchers.IO) {
                     runCatching { Api.rank(offset, session, reqGenre, reqSub, panelSel, monthSel) }.getOrNull()
                 }
                 if (page != null && page.cards.isNotEmpty()) {
@@ -265,12 +283,8 @@ fun RankScreen(
                     session = page.sessionId
                     offset = page.nextOffset
                     hasMore = page.hasMore
-                    UiMemo.rankSession = session
-                    UiMemo.rankOffset = offset
-                    UiMemo.rankHasMore = hasMore
                 } else {
                     hasMore = false
-                    UiMemo.rankHasMore = false
                 }
                 loadingMore = false
             }
@@ -287,6 +301,9 @@ fun RankScreen(
         ) {
             tabs.forEachIndexed { i, t ->
                 TvChip(t.label, selected = i == tabIdx) {
+                    if (i != tabIdx || subIdx != 0 || panelSel.isNotEmpty() || monthSel.isNotEmpty()) {
+                        beginRankReload()
+                    }
                     tabIdx = i; subIdx = 0; panelSel = ""; monthSel = ""; sheet = ""
                 }
             }        }
@@ -306,6 +323,9 @@ fun RankScreen(
             ) {
                 tab.subs.forEachIndexed { i, s ->
                     TvChip(s.label, selected = i == subIdx) {
+                        if (i != subIdx || panelSel.isNotEmpty() || monthSel.isNotEmpty()) {
+                            beginRankReload()
+                        }
                         subIdx = i; panelSel = ""; monthSel = ""; sheet = ""
                     }
                 }
@@ -328,13 +348,8 @@ fun RankScreen(
         }
         // 描述行（PC 同款位置：子榜行下方、列表上方）
         Text(
-            sub?.desc?.takeIf { it.isNotBlank() } ?: run {
-                // 只写「真实拉取时刻」：服务端对榜单有 5 分钟共享缓存，
-                // 数据可能不是这一秒拉下来的，所以要显示它到底是什么时候拉的，
-                // 而不是假装「刚更新」。
-                val stamp = if (dataAt > 0L) "数据 ${hmOf(dataAt)} 拉取·" else ""
-                stamp + "基于开心果观看/互动以及个人兴趣推荐"
-            },
+            if (dataAt > 0L) "数据 ${hmOf(dataAt)} 拉取·基于本次榜单请求"
+            else "正在获取最新榜单",
             color = TextDim,
             fontSize = 12.sp,
             maxLines = 1,
@@ -349,16 +364,28 @@ fun RankScreen(
                 // 每组都补一个「全部」：以前选了就取消不掉，只能退出去重进
                 rows = sub.panels.map { p -> p.name to (listOf(RankOption("", "全部")) + p.items) },
                 selected = panelSel,
-                onPick = { id -> panelSel = id; sheet = ""; runCatching { filterFocus.requestFocus() } },
-                onReset = { panelSel = ""; sheet = ""; runCatching { filterFocus.requestFocus() } },
+                onPick = {
+                    if (it != panelSel) beginRankReload()
+                    panelSel = it; sheet = ""; runCatching { filterFocus.requestFocus() }
+                },
+                onReset = {
+                    if (panelSel.isNotEmpty()) beginRankReload()
+                    panelSel = ""; sheet = ""; runCatching { filterFocus.requestFocus() }
+                },
                 onClose = { sheet = ""; runCatching { filterFocus.requestFocus() } },
             )
             sub != null && sheet == "month" -> RankSheet(
                 title = "月榜 · ${tab?.label ?: ""} · ${sub.label}",
                 rows = listOf("选择月份" to (listOf(RankOption("", "当前榜")) + sub.months)),
                 selected = monthSel,
-                onPick = { id -> monthSel = id; sheet = ""; runCatching { monthFocus.requestFocus() } },
-                onReset = { monthSel = ""; sheet = ""; runCatching { monthFocus.requestFocus() } },
+                onPick = {
+                    if (it != monthSel) beginRankReload()
+                    monthSel = it; sheet = ""; runCatching { monthFocus.requestFocus() }
+                },
+                onReset = {
+                    if (monthSel.isNotEmpty()) beginRankReload()
+                    monthSel = ""; sheet = ""; runCatching { monthFocus.requestFocus() }
+                },
                 onClose = { sheet = ""; runCatching { monthFocus.requestFocus() } },
             )
             loading -> StatusBox(loading = true, error = null)
@@ -386,6 +413,7 @@ fun RankScreen(
                     RankCard(
                         card = card,
                         index = i + 1,
+                        reservedIds = reservedIds,
                         onOpen = { onOpen(card) },
                         onPlay = { onPlay(card) },
                     )
@@ -393,7 +421,7 @@ fun RankScreen(
                 if (loadingMore) {
                     item {
                         Box(Modifier.fillMaxWidth().height(44.dp), contentAlignment = Alignment.Center) {
-                            LoadingSpinner(size = 26.dp, stroke = 3.dp)
+                            Text("正在获取新一页最新榜单…", color = TextDim, fontSize = 13.sp)
                         }
                     }
                 }
@@ -550,15 +578,24 @@ internal fun ActorRankRow(person: RankPerson, index: Int, onClick: () -> Unit) {
 }
 
 /** 原版同款榜单大条目：排名 + 封面 + 标题 + 标签 + 简介 + 热度行 + 播放/详情按钮。 */
+@OptIn(ExperimentalCoroutinesApi::class)
 @Composable
-internal fun RankCard(card: SeriesCard, index: Int, onOpen: () -> Unit, onPlay: () -> Unit) {
+internal fun RankCard(
+    card: SeriesCard,
+    index: Int,
+    onOpen: () -> Unit,
+    onPlay: () -> Unit,
+    reservedIds: Set<String> = emptySet(),
+) {
     // 电视：远看要清楚 —— 封面更大、字更大、简介三行、热度贴着标签放同一行。
     // 平板保持原来的紧凑规格（同一组件，按设备分开）。
     val isTv = Store.appContext.packageName.endsWith("nativeapp")
     // 待上线（无剧集）条目：只给「预约」，不给播放/详情（否则点播放报未上线、点详情报网络错）
     val upcoming = card.upcoming || card.episodeCount <= 0
     val scope = rememberCoroutineScope()
-    var reserved by remember(card.seriesId) { mutableStateOf(Store.contains(Store.KEY_RESERVE, card.seriesId)) }
+    var reserved by remember(card.seriesId, reservedIds) {
+        mutableStateOf(card.reserved || card.seriesId in reservedIds)
+    }
     val rankW = if (isTv) 50.dp else 32.dp
     val rankFont = if (isTv) 33.sp else 24.sp
     val coverW = if (isTv) 132.dp else 88.dp
@@ -674,9 +711,11 @@ internal fun RankCard(card: SeriesCard, index: Int, onOpen: () -> Unit, onPlay: 
                                 val next = !reserved
                                 reserved = next
                                 Store.toggleCard(Store.KEY_RESERVE, card)
-                                scope.launch(Dispatchers.IO) {
-                                    val ok = runCatching { ShelfRepository.toggle(ShelfKind.Reserve, card.seriesId, next) }
-                                        .getOrDefault(false)
+                                scope.launch {
+                                    val ok = runInterruptible(Dispatchers.IO) {
+                                        runCatching { ShelfRepository.toggle(ShelfKind.Reserve, card.seriesId, next) }
+                                            .getOrDefault(false)
+                                    }
                                     if (!ok) withContext(Dispatchers.Main) {
                                         reserved = !next
                                         Store.toggleCard(Store.KEY_RESERVE, card)
@@ -703,8 +742,7 @@ internal fun RankCard(card: SeriesCard, index: Int, onOpen: () -> Unit, onPlay: 
                         Modifier
                             .clip(RoundedCornerShape(8.dp))
                             .border(1.dp, Color(0x4DFFFFFF), RoundedCornerShape(8.dp))
-                            // 打开详情前 stash 卡片：待上线详情接口可能 101000/空，DetailScreen 用 stash 兜底显示"待上线+预约"而不是网络错误
-                            .clickable { Api.stashCard(card); onOpen() }
+                            .clickable { onOpen() }
                             .padding(horizontal = btnPadH, vertical = btnPadV),
                     ) { Text("详情", color = Color.White, fontSize = btnFont) }
                 }

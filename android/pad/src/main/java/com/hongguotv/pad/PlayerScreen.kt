@@ -66,9 +66,11 @@ import coil.compose.AsyncImage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -89,6 +91,16 @@ private const val PREFETCH_AHEAD_MAX = 8
  * 改成 false 重新编译发版即可，不需要恢复整份源码。
  */
 private const val SEAMLESS_PLAYLIST = true
+
+@OptIn(ExperimentalCoroutinesApi::class)
+private suspend fun fetchCurrentDetailInterruptible(seriesId: String): SeriesDetail? =
+    try {
+        runInterruptible(Dispatchers.IO) { Api.ensureDetailCurrent(seriesId) }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Throwable) {
+        null
+    }
 
 /**
  * 播放页。
@@ -136,14 +148,18 @@ fun PlayerScreen(
         }
     }
 
-    var episodes by remember { mutableStateOf<List<Episode>>(emptyList()) }
+    var episodes by remember(seriesId) { mutableStateOf<List<Episode>>(emptyList()) }
     /** 这一季的详情是否已经拉回来了：用来区分「还在加载」和「这一季确实没内容」 */
-    var detailLoaded by remember { mutableStateOf(false) }
+    var detailLoaded by remember(seriesId) { mutableStateOf(false) }
+    var detailError by remember(seriesId) { mutableStateOf<String?>(null) }
+    var detailRetry by remember(seriesId) { mutableStateOf(0) }
     // index 必须带 startIndex 做 key：切集走的是「更新栈顶 Screen.Play」，
     // 同一个 composable 位置被复用，不带 key 的话 remember 会把新集数吃掉，
     // 表现就是点了选集/下一集，画面还在原集播。
     var index by remember(startIndex) { mutableStateOf(startIndex) }
-    var title by remember { mutableStateOf("") }
+    var title by remember(seriesId) { mutableStateOf("") }
+    var detailCover by remember(seriesId) { mutableStateOf("") }
+    var detailScore by remember(seriesId) { mutableStateOf("") }
 
     val ui = remember { PlayerUiState() }
     /** 弹幕输入框拿到焦点期间不许自动收控制条，否则打字打到一半栏没了 */
@@ -158,12 +174,18 @@ fun PlayerScreen(
     // 清晰度：0 = 自动（取 Store.maxHeight 上限以内的最高档）
     var defWant by remember { mutableStateOf(0) }
     val ps = remember { PlaybackSession() }
+    /** 失败页重试已受理：退避期间禁用按钮，防连按把 attempt 越加越大。 */
+    var retryQueued by remember { mutableStateOf(false) }
+    /** 快进/快退短暂提示（不抢焦点）。 */
+    var seekNotice by remember { mutableStateOf<String?>(null) }
+    var seekNoticeTick by remember { mutableStateOf(0) }
 
     var dmItems by remember { mutableStateOf<List<DmItem>>(emptyList()) }
 
     // 播放页互动（与 PC 右侧互动栏对齐）：收藏 / 点赞
-    var fav by remember(seriesId) { mutableStateOf(Store.contains("favorite", seriesId)) }
-    var liked by remember(seriesId) { mutableStateOf(Store.contains("like", seriesId)) }
+    var fav by remember(seriesId) { mutableStateOf(!Store.loggedIn && Store.contains("favorite", seriesId)) }
+    var liked by remember(seriesId) { mutableStateOf(!Store.loggedIn && Store.contains("like", seriesId)) }
+    var favUserChanged by remember(seriesId) { mutableStateOf(false) }
     /** 单集评论面板是否打开（打开时按键交给面板，返回键先关面板） */
 
     val scope = rememberCoroutineScope()
@@ -212,6 +234,7 @@ fun PlayerScreen(
     val setEpisodeIndex: (Int) -> Unit by rememberUpdatedState { v -> index = v }
     val curCount by rememberUpdatedState(episodes.size)
     val curSeries by rememberUpdatedState(seriesId)
+    val curCover by rememberUpdatedState(detailCover)
     val curSwitch by rememberUpdatedState(onSwitch)
     // 剧集列表同样会被换季/换剧重建：历史写入和官方上报必须拿到「当前那份」，
     // 否则无缝连播会把「上一集的集号 + 这一集的秒数」写进历史（2.2.190 实测复现：
@@ -302,6 +325,7 @@ fun PlayerScreen(
     }
     // 错误态：TV 上自动把焦点落到「重试」按钮（确定性可操作，别让遥控器按不到）
     LaunchedEffect(ps.failed) {
+        if (ps.failed == null) retryQueued = false
         if (ps.failed != null && isTv) {
             repeat(12) {
                 withFrameNanos { }
@@ -549,15 +573,39 @@ fun PlayerScreen(
         }
     }
 
-    LaunchedEffect(seriesId) {
-        // 换季/换剧时先清掉，避免拿上一季的集数去判断「有没有内容」
+    LaunchedEffect(seriesId, detailRetry) {
+        episodes = emptyList()
+        title = ""
+        detailCover = ""
+        detailScore = ""
         detailLoaded = false
-        val d = withContext(Dispatchers.IO) { runCatching { Api.ensureDetail(seriesId) }.getOrNull() }
+        detailError = null
+        ps.failed = null
+        val d = fetchCurrentDetailInterruptible(seriesId)
         if (d != null) {
             episodes = d.episodes
             title = d.title
+            detailCover = d.cover
+            detailScore = d.score
+            liked = d.hasDigg
+            if (Store.loggedIn) Store.setCard(Store.KEY_LIKE, Api.cardOfDetail(d), liked)
+        } else {
+            detailError = "详情没加载出来，检查网络后重试"
         }
         detailLoaded = true
+        if (detailError != null) {
+            ps.failed = detailError
+            return@LaunchedEffect
+        }
+        if (Store.loggedIn && d != null) {
+            val favoriteIds = withContext(Dispatchers.IO) {
+                runCatching { Api.shelfIdsOrNull() }.getOrNull()
+            }
+            if (favoriteIds != null && !favUserChanged) {
+                fav = seriesId in favoriteIds
+                Store.setCard(Store.KEY_FAVORITE, Api.cardOfDetail(d), fav)
+            }
+        }
         // 只有一个悬空焦点才需要补。用户这会儿可能已经唤出控制条、在按钮行上选东西，
         // 无脑 requestFocus 会把焦点拽回全屏层，控制条那边的操作就白费了。
         if (!rootFocusedNow) runCatching { focus.requestFocus() }
@@ -597,6 +645,12 @@ fun PlayerScreen(
     LaunchedEffect(index, ps.attempt, episodes.size, defWant, detailLoaded) {
         // 队列刚自动把这一集接上、已经在播了 —— 不能再去取一次流，否则无缝就被打断
         if (SEAMLESS_PLAYLIST && seamlessHandled == index) return@LaunchedEffect
+        if (detailError != null) {
+            ps.preparing = false
+            ps.showSpinner = false
+            ps.failed = detailError
+            return@LaunchedEffect
+        }
         if (episodes.isEmpty()) {
             // 详情还没回来就等（到位后 key 变化会重跑）。已经回来了还是空，
             // 说明这一季是「预约未上线」——自动跳季跳过来会卡在这里转圈，明说一句
@@ -611,9 +665,9 @@ fun PlayerScreen(
         // 正片重试退避：2s / 5s / 10s；服务器说「稍后重试/繁忙/限流」时至少 10s，别猛重试
         if (ps.attempt > 0) {
             val base = when (ps.attempt) {
-                1 -> 2_000L
-                2 -> 5_000L
-                else -> 10_000L
+                1 -> 1_000L
+                2 -> 3_000L
+                else -> 8_000L
             }
             val prev = ps.failed ?: ""
             val wait = if (prev.contains("稍后") || prev.contains("繁忙") || prev.contains("限流")) {
@@ -624,6 +678,7 @@ fun PlayerScreen(
             Log.i("Playback", "retry backoff ${wait}ms attempt=${ps.attempt}")
             delay(wait)
         }
+        retryQueued = false
         ps.failed = null
 
         // ---- 快速路径：下一集在上一集播着的时候就预取好了，直接换源 ----
@@ -1034,7 +1089,7 @@ fun PlayerScreen(
                         val first = !historyWritten
                         historyWritten = true
                         val t = title
-                        val cover = DetailCache.get(curSeries)?.cover.orEmpty()
+                        val cover = curCover
                         withContext(Dispatchers.IO) {
                             HistoryReporter.onPlayed(curSeries, t, cover, curIndex, curCount, position)
                         }
@@ -1141,30 +1196,21 @@ fun PlayerScreen(
         }
     }
 
-    /**
-     * 5 秒没操作才收起。
-     *
-     * 四个例外一律不收：暂停中、开着浮层（选集/倍速/清晰度/弹幕设置）、
-     * 正在输入弹幕、刚点过控制台上的任何东西（ui.lastActionAt 会被重置，
-     * 这里靠它做 key 重新起跑计时）。
-     */
+    /** 5 秒没操作才收起；焦点一旦在按钮行/浮层上就不自动收，必须由用户按返回收起。 */
     LaunchedEffect(ui.controlsVisible, ui.menu, ui.editing, ui.lastActionAt, playing, chromeFocused) {
-        // 注意：这里**不能**因为「焦点在按钮行」就不收。
-        // 以前加了 chromeFocused 这个免责条件，结果是用过选集/倍速之后焦点留在按钮行，
-        // 控制条就再也不隐藏了——用户表现为「播着播着控制条一直挂着，要按两次返回才收」
-        // （第一次返回清焦点标记，第二次才收条）。
-        // 现在改成：只要没人在操作就收，收之前先把焦点还给全屏层，别让焦点悬空。
-        if (!ui.controlsVisible || !playing || ui.menu != PlayerMenu.None || ui.editing) {
+        if (!ui.controlsVisible || !playing || ui.menu != PlayerMenu.None ||
+            ui.editing || chromeFocused) {
             return@LaunchedEffect
         }
         delay(5000)
         if (System.currentTimeMillis() - ui.lastActionAt < 4900) return@LaunchedEffect
-        if (chromeFocused) {
-            chromeFocused = false
-            runCatching { focusManager.clearFocus() }
-            runCatching { focus.requestFocus() }
-        }
         ui.controlsVisible = false
+    }
+
+    LaunchedEffect(seekNoticeTick) {
+        if (seekNoticeTick == 0) return@LaunchedEffect
+        delay(1_200L)
+        seekNotice = null
     }
 
     // 控制条收起时焦点标记一起复位，并把焦点还给全屏层：
@@ -1212,6 +1258,21 @@ fun PlayerScreen(
         seekDir = dir
         seekAt = now
         seekBy(dir * seekStep)
+        seekNotice = (if (dir > 0) "快进 " else "快退 ") + (seekStep / 1000) + " 秒"
+        seekNoticeTick += 1
+    }
+
+    /** 失败页重试统一入口：连按只受理一次；退避结束后由 failed=null 复位。 */
+    fun retryPlayback() {
+        if (retryQueued || ps.failed == null) return
+        retryQueued = true
+        if (detailError != null) {
+            detailError = null
+            detailLoaded = false
+            detailRetry++
+            return
+        }
+        ps.attempt += 1
     }
 
     fun enterChrome() {
@@ -1238,7 +1299,38 @@ fun PlayerScreen(
      * ← = 当前剧详情页，→ = 当前剧的完整播放页（普通播放器/完整选集）；
      * 返回 = 退出刷剧。
      */
-    fun feedKeys(ev: KeyEvent): Boolean = when (ev.key) {
+    fun feedNativeKeys(ev: KeyEvent): Boolean {
+        if (ev.type != KeyEventType.KeyDown) return false
+        return when (ev.nativeKeyEvent.keyCode) {
+            android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+            android.view.KeyEvent.KEYCODE_HEADSETHOOK -> {
+                if (player.isPlaying) player.pause() else player.play()
+                mark()
+                true
+            }
+            android.view.KeyEvent.KEYCODE_MEDIA_PLAY -> {
+                player.play()
+                mark()
+                true
+            }
+            android.view.KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                player.pause()
+                mark()
+                true
+            }
+            android.view.KeyEvent.KEYCODE_MEDIA_NEXT -> {
+                onFeedStep?.invoke(1)
+                true
+            }
+            android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
+                onFeedStep?.invoke(-1)
+                true
+            }
+            else -> false
+        }
+    }
+
+    fun feedKeys(ev: KeyEvent): Boolean = feedNativeKeys(ev) || when (ev.key) {
         Key.Back -> { onBack(); true }
         Key.DirectionCenter, Key.Enter, Key.Spacebar -> {
             if (player.isPlaying) player.pause() else player.play()
@@ -1280,6 +1372,16 @@ fun PlayerScreen(
             android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
             android.view.KeyEvent.KEYCODE_HEADSETHOOK -> {
                 if (player.isPlaying) player.pause() else player.play()
+                mark()
+                return true
+            }
+            android.view.KeyEvent.KEYCODE_MEDIA_PLAY -> {
+                player.play()
+                mark()
+                return true
+            }
+            android.view.KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                player.pause()
                 mark()
                 return true
             }
@@ -1325,7 +1427,7 @@ fun PlayerScreen(
         }
         Key.DirectionCenter, Key.Enter, Key.Spacebar ->
             // 起播失败时，遥控器「确定」= 重试（以前失败只能退出重进）
-            if (ps.failed != null) { ps.attempt++; true }
+            if (ps.failed != null) { retryPlayback(); true }
             else if (chromeFocused) false else {
                 if (player.isPlaying) player.pause() else player.play()
                 mark()
@@ -1510,7 +1612,7 @@ fun PlayerScreen(
         if (ps.preparing && ps.showSpinner) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    LoadingBlock("正在取流…")
+                    Text("正在准备播放…", color = Color.White, fontSize = 16.sp)
                     if (prepareNote.isNotEmpty()) {
                         Spacer(Modifier.height(10.dp))
                         Text(
@@ -1531,11 +1633,32 @@ fun PlayerScreen(
                     Box(
                         Modifier
                             .focusRequester(failFocus)
-                            .background(PanelHi, RoundedCornerShape(10.dp))
-                            .clickable { ps.attempt++ }
+                            .background(
+                                if (retryQueued) PanelHi.copy(alpha = 0.55f) else PanelHi,
+                                RoundedCornerShape(10.dp),
+                            )
+                            .clickable(enabled = !retryQueued) { retryPlayback() }
                             .padding(horizontal = 22.dp, vertical = 10.dp),
-                    ) { Text("重试", color = TextMain, fontSize = 14.sp) }
+                    ) {
+                        Text(
+                            if (retryQueued) "重试中…" else "重试",
+                            color = if (retryQueued) TextDim else TextMain,
+                            fontSize = 14.sp,
+                        )
+                    }
                 }
+            }
+        }
+
+        seekNotice?.let { notice ->
+            Box(
+                Modifier
+                    .align(Alignment.Center)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color(0xB3000000))
+                    .padding(horizontal = 22.dp, vertical = 10.dp),
+            ) {
+                Text(notice, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
             }
         }
 
@@ -1548,19 +1671,21 @@ fun PlayerScreen(
                     .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 26.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(
-                    Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(Color(0x40FFFFFF))
-                        .clickable { onBack() }
-                        .padding(horizontal = 14.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("←", color = Color.White, fontSize = 15.sp)
-                    Spacer(Modifier.width(5.dp))
-                    Text("返回", color = Color.White, fontSize = 14.sp)
+                if (!isTv) {
+                    Row(
+                        Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(Color(0x40FFFFFF))
+                            .clickable { onBack() }
+                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("←", color = Color.White, fontSize = 15.sp)
+                        Spacer(Modifier.width(5.dp))
+                        Text("返回", color = Color.White, fontSize = 14.sp)
+                    }
+                    Spacer(Modifier.width(12.dp))
                 }
-                Spacer(Modifier.width(12.dp))
                 Column {
                     Text(
                         title,
@@ -1690,6 +1815,7 @@ fun PlayerScreen(
             liked = liked,
             onToggleFav = {
                 val target = !fav
+                favUserChanged = true
                 scope.launch {
                     withContext(Dispatchers.IO) { runCatching { ShelfRepository.toggle(ShelfKind.Favorite, seriesId, target) } }
                     if (Store.contains("favorite", seriesId) != target) Store.toggle("favorite", seriesId)
@@ -1745,8 +1871,7 @@ fun PlayerScreen(
         }
         // 刷剧模式：控制台不出现，只留底部信息条（小封面 + 剧名/评分 + 集数·第几部 + 细进度条，纯展示不参与焦点）
         if (feed) {
-            val fd = DetailCache.get(seriesId)
-            val feedCover = fd?.cover?.takeIf { it.isNotBlank() }.orEmpty()
+            val feedCover = detailCover
             Column(
                 Modifier.align(Alignment.BottomStart)
                     .padding(start = 20.dp, end = 20.dp, bottom = 16.dp),
@@ -1771,12 +1896,12 @@ fun PlayerScreen(
                     Column {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                title.ifBlank { fd?.title ?: "刷剧" },
+                                title.ifBlank { "刷剧" },
                                 color = Color.White.copy(alpha = 0.9f),
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.SemiBold,
                             )
-                            val feedScore = fd?.score?.takeIf { it.isNotBlank() }
+                            val feedScore = detailScore.takeIf { it.isNotBlank() }
                             if (feedScore != null) {
                                 Spacer(Modifier.width(8.dp))
                                 Text(

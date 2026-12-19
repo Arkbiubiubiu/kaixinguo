@@ -40,9 +40,21 @@ object Store : AccountState {
     fun init(context: Context) {
         appContext = context.applicationContext
         prefs = context.getSharedPreferences("hongguo_pad", Context.MODE_PRIVATE)
+        purgeLegacyContentCaches()
         migrateHistorySchema()
         // 2026-12-19：换账号遗留的 progress_ 孤儿（历史清单里没有的）→ 清掉，详情页不再显示旧账号的「看到第N集」
         runCatching { HistoryStore.purgeOrphanProgress() }
+    }
+
+    private fun purgeLegacyContentCaches() {
+        val sp = p()
+        val keys = listOf("cards_favorite", "cards_like", "cards_follow", "cards_reserve", "shelf_cards")
+        if (keys.any(sp::contains)) {
+            val edit = sp.edit()
+            keys.forEach(edit::remove)
+            edit.apply()
+        }
+        runCatching { File(appContext.filesDir, "feed-cache.json").delete() }
     }
 
     /** 历史行结构版本：清掉缺 seriesId/集数的脏行，补齐秒数/时间字段；只跑一次。 */
@@ -223,7 +235,7 @@ object Store : AccountState {
      */
     override fun clearAccountScopedData() {
         runCatching { HistoryStore.clearHistory() }   // 含 history / progress_ / pos_ / lastPos
-        runCatching { ShelfStore.clearAllShelf() }    // 收藏/点赞/追更/预约 集合+卡片+预约时间
+        runCatching { ShelfStore.clearAllShelf() }    // 收藏/点赞/追更/预约 集合、旧版卡片键与预约时间
         runCatching {
             val e = p().edit().remove("follow_badge")
             p().all.keys.filter { it.startsWith("fb_") }.forEach { e.remove(it) }
@@ -231,9 +243,8 @@ object Store : AccountState {
         }
         runCatching { feedBlockedEntries = emptyList() }
         runCatching { UiMemo.clearAccountScoped() }
-        runCatching { FeedCache.clear() }
+        runCatching { FreshHomeBootstrap.clearPending() }
         runCatching { DetailCache.clear() }
-        runCatching { Api.clearListCache() }
         runCatching { Api.resetHistVerCache() }
     }
 
@@ -388,14 +399,6 @@ object Store : AccountState {
     }
 
     fun replaceCards(key: String, cards: List<SeriesCard>) = ShelfStore.replaceCards(key, cards)
-
-    fun card(key: String, seriesId: String): SeriesCard? = ShelfStore.card(key, seriesId)
-
-    fun cacheShelfCards(cards: List<SeriesCard>) = ShelfStore.cacheShelfCards(cards)
-
-    fun clearShelfCards() = ShelfStore.clearShelfCards()
-
-    fun shelfCard(seriesId: String): SeriesCard? = ShelfStore.shelfCard(seriesId)
 
     // ---------------- 观看历史（实现见 HistoryStore.kt） ----------------
 

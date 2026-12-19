@@ -37,8 +37,10 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** 刷剧候选池目标：主分类连续深翻到这么多部"不同"的剧为止（太小会天天在那几部里打转）。 */
 private const val FEED_POOL_TARGET = 48
@@ -48,6 +50,52 @@ private const val FEED_POOL_MAX_PAGES = 8
 private const val EXTRA_PER_CATEGORY = 16
 /** 额外分类的翻页上限（16 部通常 1~2 页就够）。 */
 private const val EXTRA_MAX_PAGES = 3
+private const val FEED_FRESH_TIMEOUT_MS = 16_000L
+
+/**
+ * 刷剧首屏只接受本次现取结果。
+ *
+ * 旧实现走 feedOffsetPage 的 Thread+join(9s)：9 秒到了只返回一个假 FeedPage，
+ * 后台线程仍可能继续跑。这里直接把可中断的 IO 放进当前协程，切分类/退出时
+ * 上层协程取消会打断等待，并且任何旧响应都不会被当作成功。
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+private suspend fun fetchFeedFirstFresh(type: String): FeedPage? =
+    withTimeoutOrNull(FEED_FRESH_TIMEOUT_MS) {
+        runInterruptible(Dispatchers.IO) {
+            runCatching {
+                Api.firstPage(type, refresh = true, deepen = false)
+            }.getOrNull()
+        }
+    }?.takeIf { it.cards.isNotEmpty() }
+
+@OptIn(ExperimentalCoroutinesApi::class)
+private suspend fun fetchFeedNextFresh(
+    type: String,
+    current: FeedPage?,
+    seen: Collection<String>,
+    fallbackCellId: String,
+    fallbackPlanId: String,
+): FeedPage? {
+    val cellId = current?.cellId.orEmpty().ifEmpty { fallbackCellId }
+    val planId = current?.planId.orEmpty().ifEmpty { fallbackPlanId }
+    if (cellId.isEmpty() || planId.isEmpty()) return null
+    return withTimeoutOrNull(FEED_FRESH_TIMEOUT_MS) {
+        runInterruptible(Dispatchers.IO) {
+            runCatching {
+                Api.feedNext(
+                    tabType = type,
+                    cellId = cellId,
+                    planId = planId,
+                    sessionId = current?.sessionId.orEmpty(),
+                    offset = current?.nextOffset ?: 0,
+                    seen = seen,
+                    refresh = true,
+                )
+            }.getOrNull()
+        }
+    }
+}
 
 /**
  * 把某个分类从 [start]（为空则现拉首屏）往后深翻，边翻边塞进 [into]（按 seriesId 去重），
@@ -137,13 +185,25 @@ fun FeedScreen(
     val feedTypes = listOf("36", "39", "16")
     // 官方刷剧 cell_id：漫剧 / 真人剧 / 推荐（与 feedTypes 顺序一致）
     val feedCellIds = listOf("7597343008509411390", "7650476176527343678", "7294257141911650341")
+    val feedPlanIds = listOf("7597343072904560702", "7650476689721409598", "7294257258253254693")
     val isTv = Store.appContext.packageName.endsWith("nativeapp")
     var tab by remember { mutableStateOf(UiMemo.feedTab) }
-    var cards by remember { mutableStateOf(UiMemo.feedCards) }
-    var cursor by remember { mutableStateOf(UiMemo.feedCursor) }
-    var page by remember { mutableStateOf(UiMemo.feedPage) }
-    // 首次进入先显示 loading，绝不先画旧列表。
-    var loading by remember { mutableStateOf(true) }
+    // 只有从详情/评论返回同一次正在进行的刷剧会话，才恢复当前播放现场。
+    // 从菜单重新进入时一律空列表 + loading，绝不把 UiMemo/磁盘里的旧卡片先画出来。
+    val returningSession = UiMemo.feedReturnKeep && UiMemo.feedCards.isNotEmpty()
+    var cards by remember {
+        mutableStateOf(if (returningSession) UiMemo.feedCards else emptyList())
+    }
+    var cursor by remember {
+        mutableStateOf(if (returningSession) UiMemo.feedCursor else 0)
+    }
+    var page by remember {
+        mutableStateOf(if (returningSession) UiMemo.feedPage else null)
+    }
+    var loading by remember { mutableStateOf(!returningSession) }
+    var loadError by remember { mutableStateOf<String?>(null) }
+    var loadMoreError by remember { mutableStateOf<String?>(null) }
+    var loadGeneration by remember { mutableStateOf(0) }
     var reload by remember { mutableStateOf(0) }
     var moreLoading by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -152,12 +212,36 @@ fun FeedScreen(
     // （换分类 / 不再看当前这部剧 / 退出刷剧）。方向键已被换剧/进详情占用，返回键作总入口最顺手。
     // 触屏端 picked 默认 true（不弹），顶上有常驻分类可点。
     var feedMenu by remember { mutableStateOf(false) }
-    var picked by remember { mutableStateOf(!isTv) }
+    var picked by remember { mutableStateOf(!isTv || returningSession) }
+    var blockSyncStarted by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) { runCatching { Store.syncFeedBlockFromServer() } }
         if (isTv) {
-            val returning = UiMemo.feedReturnKeep && UiMemo.feedCards.isNotEmpty()
-            if (returning) picked = true else feedMenu = true
+            if (returningSession) picked = true else feedMenu = true
+        }
+    }
+    // 屏蔽清单是增强项，不能挡菜单或首个视频。等第一页请求结束后再静默同步；
+    // 即使服务端超时，也只影响跨设备屏蔽，不影响立即播放。
+    LaunchedEffect(picked, loading, cards.size, loadError) {
+        if (!blockSyncStarted && picked && !loading) {
+            blockSyncStarted = true
+            val expectedGeneration = loadGeneration
+            scope.launch {
+                kotlinx.coroutines.delay(250)
+                runCatching {
+                    runInterruptible(Dispatchers.IO) { Store.syncFeedBlockFromServer() }
+                }
+                if (loadGeneration != expectedGeneration) return@launch
+                val filtered = cards.filterNot { Store.isFeedBlocked(it.seriesId) }
+                if (filtered.size != cards.size) {
+                    cards = filtered
+                    if (filtered.isEmpty()) {
+                        reload++
+                    } else {
+                        cursor = cursor.coerceIn(0, filtered.lastIndex)
+                        FeedPreload.request(filtered, cursor + 1)
+                    }
+                }
+            }
         }
     }
 
@@ -168,32 +252,48 @@ fun FeedScreen(
         val returning = UiMemo.feedReturnKeep &&
             cards.isNotEmpty() && tab == UiMemo.feedTab
         UiMemo.feedReturnKeep = false
-        if (returning) {
+        if (returning && reload == 0) {
             loading = false
             return@LaunchedEffect
         }
         // 用户要求：每次进入刷剧都必须现拉，不显示旧列表。
+        loadGeneration += 1
+        val myGeneration = loadGeneration
         loading = true
+        loadError = null
+        loadMoreError = null
+        moreLoading = false
         cards = emptyList()
         cursor = 0
         page = null
         FeedPreload.clear()
-        val cacheKey = "feed_${feedTypes[tab]}"
         val type = feedTypes[tab]
+        val fallbackCellId = feedCellIds[tab]
+        val fallbackPlanId = feedPlanIds[tab]
 
-        // ---- 首屏：官方 offset 续推通道，只拉第一页(约9部) 尽快可看；其余靠常驻轮询后台补 ----
-        val res = withContext(Dispatchers.IO) {
-            runCatching { Api.feedOffsetPage(type, "", 0, emptyList()) }.getOrNull()
+        // ---- 首屏：本次强制刷新，先拿第一页尽快可看；后续页也只接受新鲜响应 ----
+        var res: FeedPage? = null
+        var attempt = 0
+        while (res == null && attempt < 2) {
+            res = fetchFeedFirstFresh(type)
+            attempt += 1
+            if (res == null && attempt < 2) kotlinx.coroutines.delay(1_200L)
         }
-        val firstCards = (res?.cards ?: emptyList()).filter { !Store.isFeedBlocked(it.seriesId) }
+        if (loadGeneration != myGeneration) return@LaunchedEffect
+        val freshPage = res?.copy(
+            cellId = res.cellId.ifEmpty { fallbackCellId },
+            planId = res.planId.ifEmpty { fallbackPlanId },
+        )
+        val firstCards = (freshPage?.cards ?: emptyList())
+            .filter { !Store.isFeedBlocked(it.seriesId) }
         if (firstCards.isNotEmpty()) {
             cards = firstCards
-            page = res
+            page = freshPage
             cursor = 0
-            withContext(Dispatchers.IO) { runCatching { FeedCache.save(cacheKey, firstCards) } }
         } else {
             cards = emptyList()
             page = null
+            loadError = "没有拿到最新推荐，检查网络后重试"
         }
         loading = false
     }
@@ -203,8 +303,53 @@ fun FeedScreen(
         if (cards.isNotEmpty()) FeedPreload.request(cards, cursor + 1)
     }
 
-    // 常驻轮询后台补下一批（照 PC）：距尾≤4部、未在补、还有更多 → offset 通道续推一页。
-    // 单页 9s 超时（Api.feedOffsetPage 内），失败不停，下一轮继续试。
+    /**
+     * 续推一页新鲜内容。只追加本轮新拿到的卡，不重写已经上屏的卡片。
+     * 返回新增条数；失败会停住自动重试，等用户从刷剧菜单显式重试。
+     */
+    suspend fun loadMoreFresh(expectedGeneration: Int): Int {
+        if (moreLoading || loadMoreError != null) return 0
+        val p = page
+        val known = cards.map { it.seriesId }.toSet()
+        moreLoading = true
+        val more = runCatching {
+            fetchFeedNextFresh(
+                type = feedTypes[tab],
+                current = p,
+                seen = known.toList(),
+                fallbackCellId = feedCellIds[tab],
+                fallbackPlanId = feedPlanIds[tab],
+            )
+        }.getOrNull()
+        if (loadGeneration != expectedGeneration) {
+            moreLoading = false
+            return 0
+        }
+        if (more == null) {
+            moreLoading = false
+            loadMoreError = "下一批推荐暂未拿到"
+            return 0
+        }
+        val add = more.cards.filter {
+            it.seriesId !in known && !Store.isFeedBlocked(it.seriesId)
+        }
+        if (add.isNotEmpty()) cards = cards + add
+        val advanced = more.nextOffset > (p?.nextOffset ?: 0)
+        page = more.copy(
+            cellId = more.cellId.ifEmpty { p?.cellId.orEmpty().ifEmpty { feedCellIds[tab] } },
+            planId = more.planId.ifEmpty { p?.planId.orEmpty().ifEmpty { feedPlanIds[tab] } },
+            sessionId = more.sessionId.ifEmpty { p?.sessionId.orEmpty() },
+        )
+        moreLoading = false
+        if (add.isEmpty()) {
+            loadMoreError = if (advanced) "这一轮暂时没有更多新内容，可稍后重试"
+            else "这一轮暂时没有更多新内容"
+        }
+        return add.size
+    }
+
+    // 常驻轮询后台补下一批：距尾≤4部、未在补、还有更多 → 新鲜续推一页。
+    // 一旦失败就停住，不再每 700ms 无意义打网络；用户在刷剧菜单里点「重试加载下一批」。
     LaunchedEffect(tab, reload) {
         while (true) {
             kotlinx.coroutines.delay(700)
@@ -212,25 +357,9 @@ fun FeedScreen(
             if (loading) continue
             if (cards.isEmpty() || moreLoading) continue
             if (page?.hasMore == false) continue
+            if (loadMoreError != null) continue
             if (cursor < cards.size - 4) continue
-            moreLoading = true
-            val p = page
-            val type = feedTypes[tab]
-            val more = withContext(Dispatchers.IO) {
-                runCatching {
-                    Api.feedOffsetPage(type, p?.sessionId.orEmpty(), p?.nextOffset ?: 0, cards.map { it.seriesId })
-                }.getOrNull()
-            }
-            if (more != null) {
-                val known = cards.map { it.seriesId }.toSet()
-                val add = more.cards.filter { it.seriesId !in known && !Store.isFeedBlocked(it.seriesId) }
-                if (add.isNotEmpty()) {
-                    cards = cards + add
-                    withContext(Dispatchers.IO) { runCatching { FeedCache.save("feed_${type}", cards) } }
-                }
-                page = more
-            }
-            moreLoading = false
+            loadMoreFresh(loadGeneration)
         }
     }
 
@@ -248,23 +377,13 @@ fun FeedScreen(
         if (next < 0) return
         if (next >= cards.size) {
             if (moreLoading) return
-            moreLoading = true
-            val type = feedTypes[tab]
-            val p = page
+            if (loadMoreError != null) {
+                loadMoreError = null
+            }
+            val expectedGeneration = loadGeneration
             scope.launch {
-                val more = withContext(Dispatchers.IO) {
-                    runCatching {
-                        Api.feedOffsetPage(type, p?.sessionId.orEmpty(), p?.nextOffset ?: 0, cards.map { it.seriesId })
-                    }.getOrNull()
-                }
-                if (more != null) {
-                    val known = cards.map { it.seriesId }.toSet()
-                    val add = more.cards.filter { it.seriesId !in known && !Store.isFeedBlocked(it.seriesId) }
-                    if (add.isNotEmpty()) cards = cards + add
-                    page = more
-                }
-                moreLoading = false
-                if (next < cards.size) cursor = next
+                loadMoreFresh(expectedGeneration)
+                if (loadGeneration == expectedGeneration && next < cards.size) cursor = next
             }
             return
         }
@@ -277,11 +396,8 @@ fun FeedScreen(
     val current = cards.getOrNull(cursor)
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         when {
-            // 统一用 LoadingSpinner（withFrameNanos 自转），不要 material3 的圈：
-            // 电视普遍把「动画时长缩放」关成 0，material3 的无限动画在这种情况下
-            // 完全不派帧，圈会冻在第一帧，看着就是一个红点/一个卡住的圈。
             loading -> Box(Modifier.align(Alignment.Center)) {
-                LoadingBlock("正在加载…")
+                Text("正在获取最新推荐…", color = Color.White.copy(alpha = 0.76f), fontSize = 16.sp)
             }
             current == null -> Column(
                 modifier = Modifier.align(Alignment.Center),
@@ -289,7 +405,7 @@ fun FeedScreen(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Text(
-                    "没有拿到推荐，检查网络后重试",
+                    loadError ?: "没有拿到推荐，检查网络后重试",
                     color = Color.White.copy(alpha = 0.7f),
                     fontSize = 14.sp,
                 )
@@ -298,7 +414,10 @@ fun FeedScreen(
                         "重试",
                         color = Color.White, fontSize = 14.sp,
                         modifier = Modifier.clip(RoundedCornerShape(50)).background(Color(0xCCFF4A3D))
-                            .clickable { reload++ }.padding(horizontal = 18.dp, vertical = 8.dp),
+                            .clickable {
+                                loadError = null
+                                reload++
+                            }.padding(horizontal = 18.dp, vertical = 8.dp),
                     )
                     Text(
                         "退出",
@@ -338,6 +457,17 @@ fun FeedScreen(
                         "详情", color = Color.White, fontSize = 13.sp,
                         modifier = Modifier.clip(RoundedCornerShape(50)).background(Color(0x66000000))
                             .clickable { UiMemo.feedReturnKeep = true; onOpenDetail(current.seriesId) }
+                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                    )
+                }
+                if (current != null && loadMoreError != null) {
+                    Text(
+                        "重试加载下一批", color = Color.White, fontSize = 13.sp,
+                        modifier = Modifier.clip(RoundedCornerShape(50)).background(Color(0xCCFF4A3D))
+                            .clickable {
+                                loadMoreError = null
+                                scope.launch { loadMoreFresh(loadGeneration) }
+                            }
                             .padding(horizontal = 14.dp, vertical = 7.dp),
                     )
                 }
@@ -394,7 +524,12 @@ fun FeedScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                         listOf("漫剧", "真人剧", "推荐").forEachIndexed { i, label ->
                             FeedPickButton(label, i == tab) {
-                                picked = true; UiMemo.feedReturnKeep = false; tab = i; feedMenu = false
+                                val same = tab == i
+                                picked = true
+                                UiMemo.feedReturnKeep = false
+                                tab = i
+                                if (same) reload += 1
+                                feedMenu = false
                             }
                         }
                     }
@@ -412,6 +547,13 @@ fun FeedScreen(
                         if (Store.feedBlockedEntries.isNotEmpty()) {
                             FeedPickButton("清除屏蔽(${Store.feedBlockedEntries.size})", false) {
                                 Store.clearFeedBlocked(); feedMenu = false
+                            }
+                        }
+                        if (loadMoreError != null) {
+                            FeedPickButton("重试加载下一批", false) {
+                                loadMoreError = null
+                                feedMenu = false
+                                scope.launch { loadMoreFresh(loadGeneration) }
                             }
                         }
                         FeedPickButton("退出刷剧", false) {

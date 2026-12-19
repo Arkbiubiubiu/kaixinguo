@@ -59,16 +59,29 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
+
+private data class FreshDetailSnapshot(
+    val detail: SeriesDetail?,
+    val favoriteIds: Set<String>?,
+    val reserveIds: Set<String>?,
+    val remoteHistory: List<JSONObject>?,
+)
 
 /**
  * 详情页（按原版 2.2.1 布局还原）：
  * 顶部「← 标题」→ 头部（封面 + 元信息行 + 标签 + 按钮行）→ 备案号 →
  * 简介（两行折叠 + 展开）→ 演职员圆头像 → 「选集 N / 剧评 / 相关推荐 N」三 tab。
  */
-@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class, ExperimentalCoroutinesApi::class)
 @Composable
 fun DetailScreen(
     seriesId: String,
@@ -89,14 +102,20 @@ fun DetailScreen(
     var detail by remember(seriesId) { mutableStateOf<SeriesDetail?>(null) }
     var error by remember(seriesId) { mutableStateOf<String?>(null) }
     var loading by remember(seriesId) { mutableStateOf(true) }
-    var favorite by remember(seriesId) { mutableStateOf(Store.contains(Store.KEY_FAVORITE, seriesId)) }
-    var followed by remember(seriesId) { mutableStateOf(Store.contains(Store.KEY_FOLLOW, seriesId)) }
+    var statusSyncError by remember(seriesId) { mutableStateOf(false) }
+    var favorite by remember(seriesId) {
+        mutableStateOf(!Store.loggedIn && Store.contains(Store.KEY_FAVORITE, seriesId))
+    }
+    var followed by remember(seriesId) {
+        mutableStateOf(!Store.loggedIn && Store.contains(Store.KEY_FOLLOW, seriesId))
+    }
     var relatedGroups by remember(seriesId) { mutableStateOf<List<RelatedGroup>>(emptyList()) }
     /** 同一部剧的全部季（plan 接口）；相关推荐会漏季，这里单独补一份完整的 */
     var seasons by remember(seriesId) { mutableStateOf<List<SeasonRef>>(emptyList()) }
-    // 服务端已预约的 series_id：相关推荐里每张待上线卡的「预约 / 已预约」靠它
-    // 预约状态唯一真相源：主按钮/季胶囊/相关卡全用这一份；本地已有先显示，进页再用云端校准
-    var reservedIds by remember(seriesId) { mutableStateOf(Store.ids(Store.KEY_RESERVE).toSet()) }
+    // 登录态的收藏/追更/预约状态与详情并行拉最新；未登录时本地 Store 是权威来源。
+    var reservedIds by remember(seriesId) {
+        mutableStateOf(if (Store.loggedIn) emptySet() else Store.ids(Store.KEY_RESERVE).toSet())
+    }
     var reviews by remember(seriesId) { mutableStateOf<List<ReviewItem>>(emptyList()) }
     /** 评分/人数（剧评接口 extra，与 PC 同源） */
     var reviewScore by remember(seriesId) { mutableStateOf("") }
@@ -161,8 +180,10 @@ fun DetailScreen(
             actionMsg = if (on) "未登录，已在本机预约，登录后自动同步" else "已取消预约"
             return
         }
-        scope.launch(Dispatchers.IO) {
-            val ok = runCatching { ShelfRepository.toggle(ShelfKind.Reserve, card.seriesId, on) }.getOrDefault(false)
+        scope.launch {
+            val ok = runInterruptible(Dispatchers.IO) {
+                runCatching { ShelfRepository.toggle(ShelfKind.Reserve, card.seriesId, on) }.getOrDefault(false)
+            }
             withContext(Dispatchers.Main) {
                 if (ok) {
                     ReserveUi.onToggled(card, on)
@@ -222,15 +243,96 @@ fun DetailScreen(
     LaunchedEffect(seriesId, detailRetry) {
         loading = true
         error = null
-        val d = withContext(Dispatchers.IO) { runCatching { Api.ensureDetail(seriesId) }.getOrNull() }
+        statusSyncError = false
+        detail = null
+        relatedGroups = emptyList()
+        seasons = emptyList()
+        reviews = emptyList()
+        reviewScore = ""
+        reviewScoreCount = 0
+        reviewTotal = 0
+        actionMsg = null
+
+        val localFavorite = !Store.loggedIn && Store.contains(Store.KEY_FAVORITE, seriesId)
+        val localReserve = if (Store.loggedIn) emptySet() else Store.ids(Store.KEY_RESERVE).toSet()
+        val snapshot = coroutineScope {
+            val freshDetail = async {
+                withTimeoutOrNull(15_000L) {
+                    runInterruptible(Dispatchers.IO) {
+                        runCatching { Api.fetchSeriesDetailFresh(seriesId) }.getOrNull()
+                    }
+                }
+            }
+            val freshFavoriteIds = async {
+                if (Store.loggedIn) {
+                    withTimeoutOrNull(15_000L) {
+                        runInterruptible(Dispatchers.IO) {
+                            runCatching { Api.shelfIdsOrNull() }.getOrNull()
+                        }
+                    }
+                } else if (localFavorite) {
+                    setOf(seriesId)
+                } else {
+                    emptySet()
+                }
+            }
+            val freshReserveIds = async {
+                if (Store.loggedIn) {
+                    withTimeoutOrNull(15_000L) {
+                        runInterruptible(Dispatchers.IO) {
+                            runCatching { Api.reserveIdsOrNull() }.getOrNull()
+                        }
+                    }
+                } else {
+                    localReserve
+                }
+            }
+            val freshHistory = async {
+                if (Store.loggedIn) {
+                    withTimeoutOrNull(15_000L) {
+                        runInterruptible(Dispatchers.IO) {
+                            runCatching { Api.officialHistory(1) }.getOrNull()
+                        }
+                    }
+                } else {
+                    null
+                }
+            }
+            FreshDetailSnapshot(
+                detail = freshDetail.await(),
+                favoriteIds = freshFavoriteIds.await(),
+                reserveIds = freshReserveIds.await(),
+                remoteHistory = freshHistory.await(),
+            )
+        }
+        val d = snapshot.detail
+        if (Store.loggedIn && (snapshot.favoriteIds == null || snapshot.reserveIds == null)) {
+            statusSyncError = true
+            error = "收藏/预约状态没同步出来（网络问题）"
+            loading = false
+            return@LaunchedEffect
+        }
+        val freshFavoriteIds = snapshot.favoriteIds.orEmpty()
+        val freshReserveIds = snapshot.reserveIds.orEmpty()
         detail = d
+        favorite = seriesId in freshFavoriteIds
+        followed = d?.followed ?: (!Store.loggedIn && Store.contains(Store.KEY_FOLLOW, seriesId))
+        reservedIds = if (d?.onlineSubscribed == true && seriesId !in freshReserveIds) {
+            freshReserveIds + seriesId
+        } else {
+            freshReserveIds
+        }
+        snapshot.remoteHistory?.takeIf { it.isNotEmpty() }?.let { Store.mergeHistory(it) }
 
         // ---- 先把页面画出来 ----
-        // 这里只用本地数据。原来底下这一串全是串行 await：收藏列表、预约列表、
-        // 云端历史、相关推荐、季清单、剧评……实测进详情页要转 2 秒圈，
-        // 而「详情已经到了却还不显示」正是焦点被抢那件事的土壤。
         resumeIdx = Store.progress(seriesId)
-        d?.let { if (it.onlineSubscribed && seriesId !in reservedIds) { reservedIds = reservedIds + seriesId; Store.setCard(Store.KEY_RESERVE, cardOf(d), true) } }
+        d?.let { fresh ->
+            val card = cardOf(fresh)
+            Store.setCard(Store.KEY_FAVORITE, card, seriesId in freshFavoriteIds)
+            Store.setCard(Store.KEY_RESERVE, card, seriesId in reservedIds)
+            Store.setCard(Store.KEY_FOLLOW, card, fresh.followed)
+            Store.setCard(Store.KEY_LIKE, card, fresh.hasDigg)
+        }
         error = if (d == null) "详情没加载出来（网络问题）" else null
         loading = false
 
@@ -248,51 +350,15 @@ fun DetailScreen(
         }
 
         // ---- 以下是页面已经显示之后才补的数据，全部后台跑 ----
-
-        // 云端状态优先：换设备/重装后本地是空的，但账号里其实已经收藏/预约/追更过
-        if (d != null && Store.loggedIn) {
-            launch {
-                val sid = d.seriesId
-                val favIds = withContext(Dispatchers.IO) { runCatching { Api.shelfIds() }.getOrDefault(emptySet()) }
-                if (sid in favIds && !Store.contains(Store.KEY_FAVORITE, sid)) {
-                    favorite = true
-                    Store.toggleCard(Store.KEY_FAVORITE, cardOf(d))
-                }
-                val resIds = withContext(Dispatchers.IO) { runCatching { Api.reserveIds() }.getOrDefault(emptySet()) }
-                if (sid in resIds) {
-                    reservedIds = reservedIds + sid
-                    if (!Store.contains(Store.KEY_RESERVE, sid)) Store.setCard(Store.KEY_RESERVE, cardOf(d), true)
-                }
-                if (d.followed && !followed) {
-                    followed = true
-                    Store.toggleCard(Store.KEY_FOLLOW, cardOf(d))
-                }
-                if (d.hasDigg && !Store.contains(Store.KEY_LIKE, seriesId)) {
-                    Store.toggleCard(Store.KEY_LIKE, cardOf(d))
-                }
-            }
-            // 跨端续播：拉一页官方最近历史，按「最近一次真实播放」合并；
-            // 合并结果就是当前该续的集数，别只许变大——别的端刚看了低集数也要跟着走。
-            launch {
-                withContext(Dispatchers.IO) {
-                    runCatching {
-                        val remote = Api.officialHistory(1)
-                        if (remote.isNotEmpty()) Store.mergeHistory(remote)
-                    }
-                }
-                val merged = Store.progress(seriesId)
-                if (merged > 0) resumeIdx = merged
-            }
-        }
         launch {
-            relatedGroups = withContext(Dispatchers.IO) {
+            relatedGroups = runInterruptible(Dispatchers.IO) {
                 runCatching { Api.relatedSeries(seriesId) }.getOrDefault(emptyList())
             }
         }
         // 上游的相关推荐是推荐位，会漏季（《全球躲猫猫》五季只给了 1/3/4/5/6），
         // 季清单单独问 plan 接口，保证每一季都点得到
         launch {
-            seasons = withContext(Dispatchers.IO) {
+            seasons = runInterruptible(Dispatchers.IO) {
                 val own = runCatching { SeasonService.list(seriesId) }.getOrDefault(emptyList())
                 if (own.isEmpty() || d == null) {
                     own
@@ -307,33 +373,25 @@ fun DetailScreen(
                 }
             }
         }
-        // 预约态以服务端为准（换设备也一致）；未登录直接空集
         launch {
-            val ids = withContext(Dispatchers.IO) {
-                runCatching { Api.reservedIds() }.getOrDefault(emptySet())
-            }
-            reservedIds = ids
-        }
-        launch {
-            reviews = withContext(Dispatchers.IO) {
+            reviews = runInterruptible(Dispatchers.IO) {
                 runCatching { Api.reviews(seriesId, 10) }.getOrNull().also { rp -> reviewScore = rp?.score.orEmpty(); reviewScoreCount = rp?.scoreCount ?: 0; reviewTotal = rp?.total ?: 0 }?.items.orEmpty()
             }
         }
     }
 
-    // 详情拿不到（未上线的季会直接 101000）就用列表里暂存的卡片兜底，
-    // 这样「点进去看不了」变成「能看到待上线 + 预约」
-    val d = detail ?: Api.stashedCard(seriesId)?.let { c ->
-        SeriesDetail(
-            seriesId = c.seriesId,
-            title = c.title,
-            cover = c.cover,
-            episodeCount = c.episodeCount,
-            tags = c.tags,
-            contentType = c.contentType,
-            intro = c.desc.orEmpty(),
-        )
+    if (statusSyncError) {
+        Box(Modifier.fillMaxSize()) {
+            StatusBox(
+                loading = false,
+                error = error ?: "账号状态没同步出来（网络问题）",
+                onRetry = { statusSyncError = false; loading = true; detailRetry++ },
+            )
+        }
+        return
     }
+
+    val d = detail
     if (d == null) {
         Box(Modifier.fillMaxSize()) {
             StatusBox(loading = loading, error = error, onRetry = { loading = true; detailRetry++ })
@@ -629,11 +687,13 @@ fun DetailScreen(
                                 val next = !favorite
                                 favorite = next
                                 Store.toggleCard(Store.KEY_FAVORITE, cardOf(d))
-                                scope.launch(Dispatchers.IO) {
+                                scope.launch {
                                     // 和下面的正式分支保持一致：写失败要回滚并说明原因，
                                     // 不然未登录时界面照样显示「已收藏」，其实没写上去
-                                    val ok = runCatching { ShelfRepository.toggle(ShelfKind.Favorite, seriesId, next) }
-                                        .getOrDefault(false)
+                                    val ok = runInterruptible(Dispatchers.IO) {
+                                        runCatching { ShelfRepository.toggle(ShelfKind.Favorite, seriesId, next) }
+                                            .getOrDefault(false)
+                                    }
                                     if (!ok) withContext(Dispatchers.Main) {
                                         favorite = !next
                                         Store.toggleCard(Store.KEY_FAVORITE, cardOf(d))
@@ -673,8 +733,10 @@ fun DetailScreen(
                             val next = !favorite
                             favorite = next
                             Store.toggleCard(Store.KEY_FAVORITE, cardOf(d))
-                            scope.launch(Dispatchers.IO) {
-                                val ok = runCatching { ShelfRepository.toggle(ShelfKind.Favorite, seriesId, next) }.getOrDefault(false)
+                            scope.launch {
+                                val ok = runInterruptible(Dispatchers.IO) {
+                                    runCatching { ShelfRepository.toggle(ShelfKind.Favorite, seriesId, next) }.getOrDefault(false)
+                                }
                                 if (!ok) withContext(Dispatchers.Main) {
                                     favorite = !next
                                     Store.toggleCard(Store.KEY_FAVORITE, cardOf(d))
@@ -686,8 +748,10 @@ fun DetailScreen(
                             val next = !followed
                             followed = next
                             Store.toggleCard(Store.KEY_FOLLOW, cardOf(d))
-                            scope.launch(Dispatchers.IO) {
-                                val ok = runCatching { ShelfRepository.toggle(ShelfKind.Follow, seriesId, next) }.getOrDefault(false)
+                            scope.launch {
+                                val ok = runInterruptible(Dispatchers.IO) {
+                                    runCatching { ShelfRepository.toggle(ShelfKind.Follow, seriesId, next) }.getOrDefault(false)
+                                }
                                 if (!ok) withContext(Dispatchers.Main) {
                                     followed = !next
                                     Store.toggleCard(Store.KEY_FOLLOW, cardOf(d))
@@ -798,12 +862,12 @@ fun DetailScreen(
                     canPost = Store.loggedIn,
                     onPost = { text, stars ->
                         scope.launch {
-                            val ok = withContext(Dispatchers.IO) {
+                            val ok = runInterruptible(Dispatchers.IO) {
                                 runCatching { Api.sendSeriesReview(seriesId, text, stars * 2) }
                                     .getOrDefault(false)
                             }
                             if (ok) {
-                                val rp = withContext(Dispatchers.IO) {
+                                val rp = runInterruptible(Dispatchers.IO) {
                                     runCatching { Api.reviews(seriesId, 10) }.getOrNull()
                                 }
                                 if (rp != null) {
@@ -1131,8 +1195,6 @@ private fun RelatedBlock(
                                 modifier = Modifier.fillMaxWidth(),
                                 metaLine = meta,
                                 onClick = {
-                                    // 先暂存：未上线的「季」详情接口可能直接 404，靠这份兜底
-                                    Api.stashCard(card)
                                     onOpen(card.seriesId)
                                 },
                             )

@@ -84,7 +84,7 @@ object FeedPreload {
     private suspend fun build(seriesId: String, full: Boolean = true) {
         // 低优先级预取：全局并发≤2 + 失败退避 + 同 series 去重（失败静默）
         PrefetchGuard.prefetch("preload:$seriesId") {
-            val d = Api.ensureDetail(seriesId) ?: return@prefetch null
+            val d = Api.fetchSeriesDetailFresh(seriesId) ?: return@prefetch null
             if (!full) return@prefetch true   // 详情已进 DetailCache，切过去时只剩档位+索引
             val ep = d.episodes.firstOrNull() ?: return@prefetch null
             if (Store.isUnsupported(ep.vid)) {

@@ -3,7 +3,7 @@
 > **维护铁律**：每次改动软件（任何模块 / 参数 / 流程）都必须同步更新本树对应节点，并重跑 `docs/build_tech_tree.py` + `tools/check_tree.py` 并 scp `tech-tree.html` 到 `/srv/hgtv-update/`，保证这棵树永远等于最新、最准。**三处同步铁律：每一次更新/动作/修改/优化/发版后，本机工作区 ↔ GitHub（commit+push，HEAD==origin/main）↔ 服务器 /srv/hgtv-update（scp 后回读 sha256）必须是同一份。**
 
 > 基线：2026-12-19
-> PC 1.2.173 · Android 2.2.295（Pad/TV 同一套源码）· 服务端 8080(static/admin)/8082(api)/8081(dual)/9110/9118
+> PC 1.2.173 · Android 2.2.296（Pad/TV 同一套源码）· 服务端 8080(static/admin)/8082(api)/8081(dual)/9110/9118
 >
 > HTML 由 `docs/build_tech_tree.py` 生成；改完节点/边后运行它重新生成 `tech-tree.html`。
 > 修复顺序见 `docs/REMEDIATION_PLAN.md`，线上在运行看板「架构世界树 → 修复顺序」。
@@ -102,10 +102,10 @@
 | ID | 节点 | 关键文件 | 职责 | 上游 | 下游 |
 |---|---|---|---|---|---|
 | `A-SHELL` | App/导航/侧栏 | `MainActivity.kt`, `App.kt`, `Screen.kt` | 初始化、路由栈、侧栏、返回、Pad/TV 适配 | `S-PAD`, `S-TV` | `A-HOME`…`A-LOGIN` |
-| `A-HOME` | 首页 | `HomeFeed.kt` | 三 tab、hero、卡片、继续看 | `A-SHELL` | `D-CATALOG`, `D-DETAIL`, `D-PLAY` |
-| `A-FEED` | 刷剧 | `FeedScreen.kt`, `FeedPreload.kt` | 整屏连播、上下换剧、预载 | `A-SHELL` | `D-CATALOG`, `D-PLAY`, `X-AN-CACHE` |
-| `A-DETAIL` | 详情页 | `DetailScreen.kt` | 详情、选集、季、剧评、相关推荐、继续看 | `A-HOME` 等 | `D-DETAIL`, `D-PLAY` |
-| `A-PLAYER` | 播放页 | `PlayerScreen.kt` | 起播、队列、预取、无缝切集、看门狗、历史、进度上报 | `A-DETAIL`, `A-HOME` | `D-PLAY`, `D-HISTORY`, `X-AN-EXO` |
+| `A-HOME` | 首页 | `HomeFeed.kt`, `FreshHomeBootstrap.kt` | 三 tab、hero、卡片；不做首页继续看；静态骨架+本次新鲜数据渐进出现、启动/返回预发、换一批去重、回前台重拉 | `A-SHELL` | `D-CATALOG`, `D-DETAIL` |
+| `A-FEED` | 刷剧 | `FeedScreen.kt`, `FeedPreload.kt` | 整屏连播、上下换剧；菜单/切分类/重试清空现拉，活跃会话返回才恢复；屏蔽后台同步 | `A-SHELL` | `D-CATALOG`, `D-PLAY`, `X-AN-CACHE` |
+| `A-DETAIL` | 详情页 | `DetailScreen.kt` | 详情、选集、季、剧评、相关推荐、继续看；每次进入现拉详情/账号状态，旧内容立即清空 | `A-HOME` 等 | `D-DETAIL`, `D-PLAY` |
+| `A-PLAYER` | 播放页 | `PlayerScreen.kt` | 起播、队列、预取、无缝切集、看门狗、历史、进度上报；活跃详情短窗/现拉、重试防连按、媒体键 | `A-DETAIL`, `A-HOME` | `D-PLAY`, `D-HISTORY`, `X-AN-EXO` |
 | `A-CHROME` | 播放控制条 | `PlayerChrome.kt` | 进度条、播放/暂停、上下集、倍速、清晰度、选集、弹幕设置 | `A-PLAYER` | `D-PLAY`, `D-SOCIAL` |
 | `A-MISC` | 其余页面 | `FindScreens.kt`、`RankScreens.kt`、`NewScreens.kt`、`RecordsScreens.kt`、`FollowScreens.kt`、`AccountScreens.kt`、`SettingsScreen.kt`、`CreatorScreens.kt` | 找剧、排行、新剧、历史、收藏/点赞、追更、预约、我的、设置、演职员；新剧/首页/排行/历史/收藏/点赞/追更/预约/演职员的 tab、筛选、分页与滚动都存 `UiMemo`，详情返回保留现场 | `A-SHELL` | `D-CATALOG`, `D-HISTORY`, `D-ACCOUNT`, `D-SETTINGS` |
 | `A-SOCIAL` | 评论/弹幕/打赏 | `CommentsPanel.kt`, `Danmaku.kt`, `DonateDialog.kt` | 单集评论、剧评、弹幕窗口/发送、打赏码 | `A-PLAYER`, `A-MISC` | `D-SOCIAL` |
@@ -115,8 +115,8 @@
 
 | ID | 节点 | 关键文件 | 职责 | 上游 | 下游 |
 |---|---|---|---|---|---|
-| `D-CATALOG` | 内容目录 | `Api.landpage/tab/search/rank/new/calendar/heat`；`HomeFeed.kt`；`FeedCache.kt` | 首页/找剧/排行/新剧/日历的数据编排与缓存 | `P-HOME`…`P-NEW`, `A-HOME`, `A-MISC` | `C-API`, `C-MODEL`, `X-AN-CACHE` |
-| `D-DETAIL` | 详情/选集/季 | `DetailScreen.kt` 两端；`Api.ensureDetail/seasons/reviews/related` | 详情、集数映射、季切换、相关推荐、剧评 | `P-DETAIL`, `A-DETAIL` | `C-API`, `C-MODEL`, `D-HISTORY` |
+| `D-CATALOG` | 内容目录 | `Api.landpage/tab/search/rank/new/calendar/heat`；`HomeFeed.kt`；`RankScreens.kt`；`NewScreens.kt` | 首页/找剧/排行/新剧/日历的数据编排；Android 2.2.296 删除业务列表缓存与 FeedCache，只显示本次请求数据 | `P-HOME`…`P-NEW`, `A-HOME`, `A-MISC` | `C-API`, `C-MODEL` |
+| `D-DETAIL` | 详情/选集/季 | `DetailScreen.kt` 两端；`Api.fetchSeriesDetailFresh/seasons/reviews/related` | 详情、集数映射、季切换、相关推荐、剧评；Android 展示路径不做小时级缓存 | `P-DETAIL`, `A-DETAIL` | `C-API`, `C-MODEL`, `D-HISTORY` |
 | `D-PLAY` | 播放编排 | `PlayerScreen.kt`, `Player.kt`, `PlaybackSession.kt`, `PlaybackSourcePlanner.kt`, `PlaybackGuard.kt`, `PlayerUiState.kt`, `PlaybackPrefetch.kt`, `FeedPreload.kt` | 选档、取流、预取、队列、无缝切集、看门狗、清晰度/倍速；状态/选源/看门狗/UI 状态已分层 | `P-PLAYER`, `P-FEED`, `A-PLAYER`, `A-FEED` | `C-API`, `C-PROXY`, `C-MEDIA`, `X-PC-ENGINE`, `X-AN-EXO`, `D-HISTORY` |
 | `D-HISTORY` | 历史/续播 | `HistoryStore.kt`, `PcHistoryStore.kt`, `HistoryRepository.kt`, `Api.historySync/reportProgress` | 记录真实播放、续播秒数、跨端合并、历史页；合并策略收口在共享 `HistoryRepository`（LIMIT=1500 + 试看保护：低集数短播放<60s 不顶掉高进度，服务端 history_store.py 同规则）；⚠️安卓写历史/报官方必须读 `curIndex/curEpisodes`（remember(startIndex) 换集会重建状态对象，LaunchedEffect(player) 循环攥着旧值——2.2.190 连播历史卡旧集数事故根因） | `P-PLAYER`, `A-PLAYER`, `P-HISTORY`, `A-MISC` | `X-PC-STORE`, `X-AN-STORE`, `C-API`, `V-HIST` |
 | `D-ACCOUNT` | 账号/书架 | `Login.kt`, `PcLogin.kt`, `Api.shelf/follow/reserve/like/pair` | 登录、配对、收藏、点赞、追更、预约、云端状态 | `P-LIBRARY`, `A-MISC`, `A-LOGIN` | `C-API`, `C-SIGN`, `X-PC-STORE`, `X-AN-STORE` |
@@ -129,7 +129,7 @@
 
 | ID | 节点 | 关键文件 | 职责 | 上游 | 下游 |
 |---|---|---|---|---|---|
-| `C-API` | API/签名/缓存 | `android/core/.../Api.kt` **和** `src/main/kotlin/com/hongguotv/pad/Api.kt` | 所有上游内容接口、服务器代取、取流、历史、书架、评论、弹幕、缓存；PC 1.2.172 起 `/api/playinfo` 某入口 5xx 时继续尝试其余入口 | 所有 `D-*` | `C-SIGN`, `V-SERVE`, `V-PLAYINFO`, `U-CONTENT` |
+| `C-API` | API/签名/网络 | `android/core/.../Api.kt` **和** `src/main/kotlin/com/hongguotv/pad/Api.kt` | 所有上游内容接口、服务器代取、取流、历史、书架、评论、弹幕；Android 2.2.296 共享 OkHttp、可中断调用、refresh/cached/age 硬门槛、剥离旧热度 rec_text；PC 副本本次未改（用户仅授权 Android TV 第一批） | 所有 `D-*` | `C-SIGN`, `V-SERVE`, `V-PLAYINFO`, `U-CONTENT` |
 | `C-SIGN` | 本机签名 | `LocalSign.kt`, `sign/Argus.kt`, `Gorgon.kt`, `Helios.kt`, `Medusa.kt`, `AesV3.kt`, `Signer.kt` | 生成上游要求的签名头/设备头 | `C-API` | `U-PASSPORT`/上游接口 |
 | `C-MODEL` | 模型/小缓存 | `Models.kt`, `DetailCache.kt`, `RankMetaFallback.kt` | `SeriesCard`/`SeriesDetail`/`Episode`/`PlayTier`，详情 LRU 60，榜单兜底 | 所有 UI/领域 | `C-API` |
 | `C-MEDIA` | CENC 解密 | `MediaCrypto.kt`（两端逐字一致） | 解析 MP4 样本表、派生内容密钥、AES-CTR 解密 | `C-PROXY`, `R-TRANSCODE` 的 Java 副本 | 上游加密 MP4 |
@@ -149,7 +149,7 @@
 | `X-AN-STORE` | Android 本地库 | `Store.kt`, `ShelfStore.kt`, `HistoryStore.kt` | SharedPreferences：设置、账号、历史、书架、缓存清理 | `D-HISTORY`, `D-ACCOUNT`, `D-SETTINGS` | `hongguo_pad` prefs |
 | `X-AN-EXO` | Android 播放引擎 | Media3 ExoPlayer 1.4.1 + `PlayerScreen` 队列 | 硬解/软解、播放列表、事件、首帧、错误恢复 | `A-PLAYER` | `C-PROXY` |
 | `X-AN-GO` | Android 本机取流 | `DeviceResolver.kt` + `openhongguo.jar`（gomobile） | 本机 Go 签名/取流兜底，`LocalResolverProvider` | `C-API` | `R-STREAM` 同类逻辑 |
-| `X-AN-CACHE` | Android 缓存/预载 | `FeedCache.kt`, `FeedPreload.kt` | 刷剧首屏磁盘缓存 24h、预载 5 部 | `A-FEED`, `D-CATALOG` | 本地文件 |
+| `X-AN-CACHE` | Android 预载 | `FeedPreload.kt` | Android 2.2.296 删除刷剧磁盘缓存与业务卡片缓存；只做当前刷剧会话邻剧预载，离开释放 | `A-FEED` | 当前会话内存 |
 | `X-AN-UPD` | Android 平台服务 | `Updater.kt`, `LogUploader.kt`, `UpdateProvider.kt` | APK 清单/ABI 选择/下载/sha/安装、日志上传 | `D-UPDATE`, `D-LOG` | `V-STATIC`, `V-SERVE` |
 | `X-BUILD` | 构建/签名/参数 | `build.gradle.kts` 两端，`tools/release.py` | 版本号、私有 `-P` 参数、flavor、ABI 拆分、MSI、签名 | 发布者 | `S-PC`, `S-PAD`, `S-TV` |
 
@@ -337,10 +337,10 @@ flowchart LR
 | 历史/续播 | `D-HISTORY` → `X-*-STORE` → `C-API.historySync/reportProgress` → `V-HIST` → `U-CONTENT`；所有播放入口 | 3 秒门槛；低集数；续播秒数；快速点开；跨端 |
 | 账号/收藏/追更/预约 | `D-ACCOUNT` → `C-API`（shelf/follow/reserve/pair）→ `C-SIGN` → `U-PASSPORT`；`X-*-STORE` | 未登录态；登录态；配对码；换设备 |
 | 评论/弹幕 | `D-SOCIAL` → `C-API` → `U-CONTENT`；`A-SOCIAL`/`P-PLAYER` 渲染 | 未登录；发送；分页；时间轴；TV 焦点 |
-| 缓存/TTL | `V-RELAY`/`V-PLAYINFO`/`R-STREAM`/`V-HEAT`；`C-API.tierCache`/listCache；`DetailCache`；`FeedCache`；`X-*-STORE` 清理 | 命中/过期/负缓存；改 schema 必须换缓存 key/版本 |
+| 缓存/TTL | `V-RELAY`/`V-PLAYINFO`/`R-STREAM`/`V-HEAT`；`C-API.tierCache`；`DetailCache` 仅作活跃短窗/播放中转；`X-*-STORE` 清理 | Android 业务列表只接受本次 `refresh=true` 且 `cached=false, age=0`；改 schema 必须换缓存 key/版本 |
 | 更新/发版 | `X-BUILD` → 构建产物 → `V-STATIC` 清单 → `D-UPDATE` → `S-WEB` | 版本号；sha256；ABI；签名；私有参数；下载 302 |
 | **跨端行为修复**（页面/播放/历史/更新语义） | 对应 `P-*`/`A-*` + **双端 `X-BUILD` 版本号** + `V-STATIC` 清单 + `D-UPDATE` | **双端都要有新版本产物并发布/装机**；跑 `tools/check_versions.py`；只编译不算完成；单端修复要说明原因 |
-| **列表页 → 详情 → 返回** | 对应 `P-*`/`A-*` + `UiMemo`/`PageMemo` + `D-CATALOG` | tab/筛选/搜索/分页游标/已加载数据/滚动全部恢复；`RETURN_TTL_MS` 内不重拉首屏；新增列表页或钻取层级必须同时补 memo |
+| **列表页 → 详情 → 返回** | 对应 `A-*` + `UiMemo`、PC `P-*` + `PageMemo` + `D-CATALOG` | Android 只恢复 tab/筛选/搜索/滚动/焦点锚点，业务列表与详情必须本次重拉；禁止旧卡片/旧详情首显。PC 目前仍按旧 PageMemo 口径，跨端同步需另行发布 |
 | 服务地址/端口/证书 | `X-BUILD` 私有参数 → `C-STATE.playBases/historyBase` → `V-DUAL`/`V-SERVE` → `I-TUNNEL` → `V-STATIC` | 局域网/公网；证书；`/get` 302；旧客户端 |
 | 服务端状态/清理 | `V-HIST`/`V-HEAT`/`V-STATIC`/`V-ADMIN` → `I-STATE` | 备份；锁；墓碑；重启；磁盘 |
 | 日志/看板 | `D-LOG` → `V-SERVE /api/clientlog` → `I-STATE` → `V-ADMIN` | 脱敏；上传；设备识别；统计口径 |
@@ -420,7 +420,9 @@ flowchart LR
 12. **刷剧 feed 的 tab 与缓存**
     - 上游真实 tab：`36`=漫剧、`39`=真人剧、`16`=推荐；旧 `3/4/2` 全部回推荐（2026-11-17 实测）。三端默认 `36` 漫剧；PC/安卓 UI 顺序漫剧/真人剧/推荐，TV 按极简设计不显示 tab。
     - 用户要求“每次进入刷剧必须现拉”：从菜单/切 tab 进入一律 loading、清空旧列表并 `Api.firstPage(..., refresh=true)`；服务端 `refresh=true` 会让 relay 丢掉该 URL 的缓存、绕开 `tab/v` 15min / `cell/change` 5min。只有从详情/评论返回同一次刷剧会话才保留当前剧/位置（`feedReturnKeep`）。
-    - 安卓 `FeedCache` 24h 仍只作启动预热/离线参考，不再作为刷剧首屏显示；首页/榜单的普通缓存逻辑不变。
+    - Android 2.2.296 已删除 `FeedCache` 与启动预热；从侧栏/菜单/切分类重新进刷剧一律清空现拉，只有从详情/播放直接返回同一活跃会话才恢复现场。`UiMemo` 不再保存任何页面的业务卡片或详情。
+    - 首页当前固定为 `HomeTab`（推荐/漫剧/真人剧），不再有“继续看 / 下一部 / 自动续播”入口；首页只显示静态骨架或本次 fresh 响应。
+    - 首页/榜单/找剧/新剧/收藏等 Android 列表强制 `refresh=true`，并只接受 `cached=false, age=0`；否则直连现取或报错重试。首页骨架先出，首包 3 张先落位，剩余槽位继续骨架补新卡；换一批用本轮已见 ID 去重。
     - 刷剧预载（回档口径）：后 5 部只拉详情，**最近 2 部做完整预载**（档位+解密头部）；不做下一页提前加载。离开刷剧/播放页全部释放。
     - TV 刷剧键位：↑/↓ 换剧、← 当前剧详情、→ 当前剧完整播放页（`Screen.Play(seriesId,1)`，普通播放器/完整选集）、确定暂停、返回退出；从完整播放页返回保留刷剧现场。
     - TV 普通播放：控制条显示时按一次返回直接收起控制条并把焦点还给全屏层；暂停状态也如此，不再出现“焦点消失、条还在、按键失灵、二次返回退出”（安卓 2.2.198）。
@@ -446,7 +448,7 @@ flowchart LR
 |---|---|---|---|
 | Android 历史页 | 历史行 | 历史行 | ✅ |
 | Android 详情页“继续看” | `resumeIndex` | 历史行 `positionMs` | ✅ 2.2.170 |
-| Android 首页 hero“继续看” | 历史行 | 历史行 | ✅ 2.2.170 |
+| Android 首页 hero“继续看” | — | — | 🗑️ 2.2.296 已删除，不做首页继续看 |
 | Android 追更/预约 | 历史行 | 历史行 | ✅ 2.2.170 |
 | Android 排行榜 | 写死 1 | 0 | ❌ 待收口 |
 | Android 新剧 | 写死 1 | 0 | ❌ 待收口 |
@@ -467,7 +469,7 @@ flowchart LR
 | P0 | **共享核心是两份物理副本** | `C-API`、`C-MEDIA`、`C-PROXY`、`C-STATE` | PC 与 Android 各一份 `Api.kt`/`Playback.kt`，靠人工保持逐字一致；接口字段一改就要两边同步，漏一边就是“一端修好另一端还在” | 抽成真正的共享模块（KMP/独立 jar），或至少加 CI diff 检查 + 共享契约测试；禁止长期复制粘贴 |
 | P1 | **`serve.py` 单体把控制面和数据面绑一起** | `V-SERVE`、`V-HIST`、`V-ADMIN`、`V-STATIC` | 首页/历史/取流/日志/看板/世界树在同一个进程；改看板或重启服务会碰到历史/取流；admin token 还放在 query 里 | 把 admin/世界树/静态控制面拆成独立只读服务；数据面只暴露稳定 API；admin 改 cookie/短时票据，不把 token 放 URL |
 | P1 | **播放器和 UI 是 god file，领域逻辑长在界面里** | `P-PLAYER`、`A-PLAYER`、`A-CHROME`、`P-HOME`、`A-MISC` | `PlayerScreen.kt` 1800+ 行、`Player.kt` 2300+ 行、`Main.kt` 3300+ 行、`MiscScreens.kt` 3700+ 行；播放、预取、队列、历史、弹幕、评论、错误恢复全在一个节点里，改历史会碰播放器，改播放器会碰 UI | 抽出 PlaybackSession / PrefetchController / HistoryReporter / PlayerUiState 四层；UI 只订阅状态，不直接写历史/网络 |
-| P1 | **缓存层太多且没有版本** | `V-RELAY`、`V-PLAYINFO`、`R-STREAM`、`C-API`、`DetailCache`、`FeedCache`、`V-HEAT` | 至少 7 层缓存、TTL 各不相同；改字段/schema 后旧缓存仍可能命中；没有统一失效入口，问题会表现成“改完了但线上还是旧的” | 缓存 key 加 schema 版本；每层明确 TTL/失效 owner；改契约时 bump 版本并清对应层 |
+| P1 | **服务端缓存层多且缺少统一新鲜度语义** | `V-RELAY`、`V-PLAYINFO`、`R-STREAM`、`C-API`、`DetailCache`、`X-AN-CACHE`、`V-HEAT` | Android 业务列表缓存已删除；服务端 relay/playinfo/streamsrv/heat/rankmeta 仍有不同 TTL，改字段或语义后旧响应仍可能被返回 | 服务端每层明确 TTL/失效 owner 与 refresh 语义；客户端只接受本次响应，污染字段剥离或直连重试 |
 | P1 | **更新/发布链碎片化** | `X-BUILD`、`V-STATIC`、`D-UPDATE`、`S-WEB`、`I-SYSTEMD` | 服务器 `release.sh` 和本机构建两套；PC/Android 两个版本源；manifest 手工生成；`mirror_watchdog` 还会改 `url` 字段；官网默认值容易过期 | 一条发布流水线：版本号 → 构建 → sha/ABI → manifest → 官网 → 看板；禁止后置改 manifest；发布脚本纳入版本库 |
 | P2 | **认证/签名栈归属不清** | `C-SIGN`、`R-SIGN`、`X-AN-GO`、`U-PASSPORT` | 客户端签名、服务器签名、播放签名、设备池、gomobile 本机解析混在一起；出问题很难判断是哪一层签错/身份错 | 画清“谁签什么”的契约表；设备身份只保留一个池；把播放签名和登录签名彻底分开 |
 | P2 | **公网路由多入口** | `V-DUAL`、`V-SERVE`、`I-TUNNEL` | `/admin` 不在 dual_server 的反代范围，才需要把世界树挂到 `/api/admin/tree`；8080/8081/CF/cpolar/frpc 多套入口 | 统一一个 router：所有后台/静态/API 都走同一前缀；减少“这个地址只在某个端口可用”的特例 |
@@ -645,7 +647,7 @@ flowchart LR
 ## 9. 版本基线
 
 - PC：`1.2.173`（`build.gradle.kts` 的 `pcVersion`）
-- Android：`2.2.295`（`android/pad/build.gradle.kts` 的 `versionCode=415`）
+- Android：`2.2.296`（`android/pad/build.gradle.kts` 的 `versionCode=416`）
 - 服务端：`hgtv-update`（8080）、`dual-server`（8081）、`streamsrv`（9110）、`oroplay`（9118）
 - 公网：小请求走樱花 `dl.fabao.xin:44468`；转码大文件走 CF `tc.fabao.xin`；官网/看板 `hgtv.fabao.xin` / `kxg.fabao.xin`（frp-bar 自签已关、cpolar 已删）
 
@@ -674,24 +676,24 @@ flowchart LR
 | L1 | `P-LOGIN` | PC 登录/配对 | 短信 MFA、账号 cookies、匹配码同步。 |
 | L1 | `P-DONATE` | PC 打赏浮层 | 展示打赏码，不接支付 SDK。 |
 | L1 | `A-SHELL` | Android App / 导航 | 初始化、路由栈、侧栏、返回、Pad/TV 适配。 |
-| L1 | `A-HOME` | Android 首页 | 三 tab、hero、卡片、继续看。 |
-| L1 | `A-FEED` | Android 刷剧 | 整屏连播、上下换剧；后 5 部详情、最近 2 部完整预载（回档 2.2.203 口径）。 |
-| L1 | `A-DETAIL` | Android 详情页 | 详情、选集、季、剧评、相关推荐、继续看。 |
-| L1 | `A-PLAYER` | Android 播放页 | 起播、队列、预取、无缝切集、看门狗、历史、进度上报。 |
-| L1 | `A-CHROME` | Android 播放控制条 | 进度条、播放/暂停、上下集、倍速、清晰度、选集、弹幕设置。 |
-| L1 | `A-MISC` | Android 其余页面 | 找剧、排行、新剧、历史、收藏/点赞、追更、预约、我的、设置、演职员；新剧页视图/分类/日期/滚动存 UiMemo，返回不丢。 |
+| L1 | `A-HOME` | Android 首页 | 三 tab、hero、卡片墙；不做首页继续看。Android 2.2.296 起业务内容只用本次新鲜响应：静态骨架、当前活跃请求预发/一次性接管、首批先落位其余骨架补新卡、换一批按已见 ID 去重；后台回前台重拉。 |
+| L1 | `A-FEED` | Android 刷剧 | 整屏连播、上下换剧；从菜单/侧栏进入、切分类、重试均清空旧列表并 refresh 现拉，只有从详情/播放直接返回同一活跃会话才恢复现场；屏蔽清单后台同步、续推失败停止轮询并给重试。 |
+| L1 | `A-DETAIL` | Android 详情页 | 详情、选集、季、剧评、相关推荐、继续看；Android 2.2.296 起每次进入并行拉最新详情、收藏/预约状态和官方历史，旧详情立即清空；旧卡片 stash 兜底已删除。 |
+| L1 | `A-PLAYER` | Android 播放页 | 起播、队列、预取、无缝切集、看门狗、历史、进度上报；详情走当前活跃新取窗/现拉，失败可重试；控制条聚焦时不自动隐藏，失败重试防连按，TV 媒体键/快进提示补齐。 |
+| L1 | `A-CHROME` | Android 播放控制条 | 进度条、播放/暂停、上下集、倍速、清晰度、选集、弹幕设置；更多菜单首焦进入评论项。 |
+| L1 | `A-MISC` | Android 其余页面 | 找剧、排行、新剧、历史、收藏/点赞、追更、预约、我的、设置、演职员；UiMemo 只保留选择/滚动，不保存卡片和详情；找剧 TV 展示最近搜索与联想，搜索/筛选变更立即清旧结果。 |
 | L1 | `A-SOCIAL` | Android 评论/弹幕/打赏 | 单集评论、剧评、弹幕窗口/发送、打赏码。 |
 | L1 | `A-LOGIN` | Android 登录/配对 | 短信 MFA、账号 cookies、匹配码。 |
-| L2 | `D-CATALOG` | 内容目录 | 首页/找剧/排行/新剧/日历的数据编排与缓存；新剧翻页必须带 session_id（只传 offset 上游会重复第 1 页）。 |
-| L2 | `D-DETAIL` | 详情/选集/季 | 详情、集数映射、季切换、相关推荐、剧评。 |
+| L2 | `D-CATALOG` | 内容目录 | 首页/找剧/排行/新剧/日历的数据编排；Android 2.2.296 起删除业务列表缓存与 FeedCache，展示项必须由本次请求取得；新剧翻页必须带 session_id（只传 offset 上游会重复第 1 页）。 |
+| L2 | `D-DETAIL` | 详情/选集/季 | 详情、集数映射、季切换、相关推荐、剧评；Android 展示每次都通过 fetchSeriesDetailFresh/活跃短窗现拉，相关推荐、季清单、剧评不做小时级缓存。 |
 | L2 | `D-PLAY` | 播放编排 | 选档、取流、预取、队列、无缝切集、看门狗、清晰度/倍速；**全 VVC 集先等转码 job 再选档**；**下一集未就绪不得预排后一集，防止播完跳过 N+1**。 |
-| L2 | `D-HISTORY` | 历史 / 续播 | 记录真实播放、续播秒数、跨端合并、历史页。合并策略已收口到 HistoryRepository（PC/Android 共用）。2026-12-18：换账号清本机旧历史（clearAccount + uid 变时 clearHistory + 清 histVerCache），防两账号历史混在一起。2026-12-19：clearHistory 还要清 progress_<seriesId>/pos_<vid>/lastPos（否则详情页 Store.progress 回落旧值显示「继续看第N集」）；Store.init 自愈清孤儿 progress_。2026-12-19：换账号总清 clearAccountScopedData（历史+收藏/点赞/追更/预约集合卡片+follow_badge/fb_+feed_blocked+DetailCache+listCache+UiMemo+FeedCache，PC 同口径）。 |
+| L2 | `D-HISTORY` | 历史 / 续播 | 记录真实播放、续播秒数、跨端合并、历史页。合并策略已收口到 HistoryRepository（PC/Android 共用）。2026-12-18：换账号清本机旧历史（clearAccount + uid 变时 clearHistory + 清 histVerCache），防两账号历史混在一起。2026-12-19：clearHistory 还要清 progress_<seriesId>/pos_<vid>/lastPos（否则详情页 Store.progress 回落旧值显示「继续看第N集」）；Store.init 自愈清孤儿 progress_。Android 2.2.296：换账号总清 UiMemo/DetailCache/FreshHomeBootstrap 待接管任务，并删除旧书架卡片缓存与 feed-cache 文件。 |
 | L2 | `D-ACCOUNT` | 账号 / 书架 | 登录、配对、收藏、点赞、追更、预约、云端状态。 |
 | L2 | `D-SOCIAL` | 评论 / 弹幕 | 单集评论、剧评、回复、点赞、弹幕拉取/发送/渲染。 |
 | L2 | `D-SETTINGS` | 设置 / 缓存 | 播放设置、服务配置、缓存清理、关于/更新入口。 |
 | L2 | `D-UPDATE` | 更新 | 检查清单、下载、sha256、安装/重启。 |
 | L2 | `D-LOG` | 客户端日志 | 本地日志、脱敏、上传到 /api/clientlog。 |
-| L3 | `C-API` | API / 签名 / 缓存 | 所有上游内容接口、服务器代取、取流、历史、书架、评论、弹幕、缓存。两份物理副本，修改必须同步。PC 1.2.172：`/api/playinfo` 某入口返回 5xx 时继续尝试其余入口，全部失败才快速结束，不再被主入口 502 卡死。 |
+| L3 | `C-API` | API / 签名 / 网络 | 所有上游内容接口、服务器代取、取流、历史、书架、评论、弹幕。Android 2.2.296：共享 OkHttp 连接池与可中断调用；列表强制 refresh，只接受 cached=false 且 age=0；age 不满足改直连；剥离 relay 可能被旧热度污染的 rec_text，保留 rec_text_item；删除业务列表/相关/季/菜单/找剧筛选缓存。PC 副本本次未改（用户仅授权 Android TV 第一批）。 |
 | L3 | `C-SIGN` | 本机签名 | 生成上游要求的签名头/设备头（Argus/Gorgon/Helios/AesV3）。 |
 | L3 | `C-MODEL` | 模型 / 小缓存 | SeriesCard/SeriesDetail/Episode/PlayTier；详情 LRU 60；榜单元数据兜底。 |
 | L3 | `C-MEDIA` | CENC 解密 | 解析 MP4 样本表、派生内容密钥、AES-CTR 解密。PC/Android 逐字一致。 |
@@ -706,7 +708,7 @@ flowchart LR
 | L4 | `X-AN-STORE` | Android 本地库 | SharedPreferences：设置、账号、历史、书架、缓存清理。 |
 | L4 | `X-AN-EXO` | Android 播放引擎 | Media3 ExoPlayer 1.4.1 + 播放列表、硬解/软解、首帧、错误恢复。 |
 | L4 | `X-AN-GO` | Android 本机取流 | gomobile Go 绑定，本机签名/取流兜底；LocalResolverProvider。 |
-| L4 | `X-AN-CACHE` | Android 缓存/预载 | 刷剧首屏磁盘缓存 24h；后 5 部只拉详情、最近 2 部完整预载（回档 2.2.203 口径）。 |
+| L4 | `X-AN-CACHE` | Android 预载 | Android 2.2.296 删除刷剧磁盘缓存与所有业务卡片缓存；FeedPreload 只做当前刷剧会话的最近邻预载并现场取 fresh 详情，离开会话释放。 |
 | L4 | `X-AN-UPD` | Android 平台服务 | APK 清单/ABI 选择/下载/sha/安装、日志上传。 |
 | L4 | `X-BUILD` | 构建 / 签名 / 参数 | 版本号、私有 -P 参数、flavor、ABI 拆分、MSI、签名。PC 的 BuildDefaults 生成任务每次强制重跑，避免 Gradle 将空配置误判 UP-TO-DATE；release.py 对私有 -P 参数日志脱敏。 |
 | L5 | `V-DUAL` | 双协议网关 | /api/admin* 反代 8080（静态/看板），其余 /api/* 与 /sign 反代 8082（内容 API）；静态/官网；/get/* 302 到下载节点；**静态 Range 支持 keep-alive**（播放器连续 Range 不再每条重建 TLS）。 |
@@ -735,9 +737,9 @@ flowchart LR
 | L6 | `I-SYSTEMD` | 守护/备份 | systemd units、镜像 watchdog、隧道 watchdog、备份。 |
 | L1 | `P-SETTINGS` | PC 设置页 | 外观/播放(自动下一集/看完删除/最小化暂停/画面增强/连播预取集数/默认倍速)/磁盘清缓存/服务配置(取流/签名/token/历史基址/更新源/设备身份)/关于+检查更新。设置走 PcStore 可观察镜像，改完立即生效。 |
 | L1 | `P-CREATOR` | PC 演职员页 | 演职员资料+作品列表；user_id 取真名，按 tab_type=11/29 双通道搜索兜底并过滤 0 集条目。 |
-| L1 | `A-INIT` | Android 启动/初始化/权限/生命周期 | Store.init、注入 App 全局态、FeedCache.init、LogUploader.start、后台 DeviceResolver.init(Go取流)、后台 Api.fetchFlags；冷启动先画 LaunchScreen 首帧再组 TvRoot{App()}；onStart/onStop→AppLifecycle(退后台暂停)；Android13+ 运行期请求 POST_NOTIFICATIONS + 建「追更提醒」渠道 + 调度 FollowNotifyWorker(12h/联网/KEEP)。 |
+| L1 | `A-INIT` | Android 启动/初始化/权限/生命周期 | Store.init 清旧卡片/feed-cache；注入 App 全局态后在 setContent 前预发首页 fresh 请求；LogUploader.start、DeviceResolver.init(Go取流)；公告/flags/更新/历史合并/找剧预热等让路到首页首新鲜包之后；onStart/onStop→AppLifecycle(退后台暂停)；Android13+ 通知权限与 FollowNotifyWorker 12h 保持。 |
 | L1 | `A-TV-FOCUS` | TV 焦点体系 / 遥控器键位 | TvRoot 整屏单点焦点框(TvFocusFrame)；侧栏 NavRail 锁+1dp 焦点跳板+返回语义(压栈出栈/进板块回导航层/顶层再退出)；播放器 tvKeys/feedKeys/媒体键 KEYCODE_MEDIA_*/数字键快进；Pad 不锁、无焦点框、触屏优先。 |
-| L2 | `A-MEMO` | 浏览状态记忆 UiMemo | 页面按需组合、切页销毁局部 state；UiMemo 单例保留刷剧现场(feedTab/cursor/cards/page/feedReturnKeep)、各列表滚动、首页/新剧/排行/历史/收藏/追更/预约的 tab·筛选·游标·已加载；RETURN_TTL_MS=5min 内返回不重拉。 |
+| L2 | `A-MEMO` | 浏览状态记忆 UiMemo | 面板只保留用户所在位置：刷剧活跃会话(feedTab/cursor/cards/page/feedReturnKeep)、各列表滚动、页签/筛选/搜索词/日期/焦点锚点；不保存首页/榜单/新剧/日历/收藏/点赞/追更/预约/演职员的业务卡片或详情，返回必现拉。 |
 | L2 | `A-PLAY-SESSION` | 播放页状态分层 | UI 状态(PlayerUiState：控制条/浮层/提示/评论/输入) 与 单集会话(PlaybackSession：preparedIndex/tiers/curDef/duration/preparing/failed/attempt/switching) 分层；UI 只订阅状态。 |
 | L2 | `A-PLAY-SOURCE` | 选档 / 预取编排 | ReadyEpisode/buildReady/nextup：选档上限、拉头部+样本表+本地代理、按集号判重、N+1 未就绪即停(禁预排 N+2 防跳集)、dropReady 关代理；详情页预热前 2 集档位让服务端提前转码。 |
 | L3 | `C-HIST` | 历史合并(单源) | shared HistoryRepository：at 最新者胜、positionMs=0 不覆盖真实进度、试看保护(低集数+<60s 不顶高进度)、空 cover/title 不覆盖、同 seriesId 一条、LIMIT1500/SCHEMA3；只合并不存储，服务端 history_store.py 同规则；HistoryShadow PC 侧影子 diff。 |
@@ -780,7 +782,7 @@ flowchart LR
 | L7 | `X-TREE` | 架构树生成/校验 | docs/build_tech_tree.py 由节点/边生成 tech-tree.html；tools/check_tree.py 校验 TECH_TREE.md 节点 id↔html tree-data↔引用文件存在；改完须重跑并 scp 到 /srv/hgtv-update/tech-tree.html。 |
 | L7 | `X-DOC-DISCIPLINE` | 文档与发版纪律 | 【维护铁律】每次改动软件（任何模块/参数/流程）必须同步更新本树对应节点(改 build_tech_tree.py 的 NODES/EDGES 摘要)，随后重跑 docs/build_tech_tree.py + tools/check_tree.py，并 scp tech-tree.html 到 /srv/hgtv-update/，保证树永远等于最新真相。三处同步铁律：每次更新/修改/优化/发版，本机↔GitHub(commit+push)↔服务器必须同一份。另：AGENTS.md(发版纪律)、docs/TECH_TREE.md(权威清单·§9 版本基线·全量节点索引)、README、REMEDIATION_PLAN；改发版参数/版本须同步 §9。 |
 | L1 | `P-NOTICE` | PC 公告 / 强更 | PC 端公告横幅 + 强制更新弹窗：Main.kt 启动后台 NoticeCenter.load()→pick(BuildInfo.CODE, 平台 pc)，普通公告顶部横幅可关(✕)、强更全屏遮罩吞键盘/点击/滚轮不可关(url 非法给「知道了/打开官网」兜底)；侧栏显示未读公告数(PcStore.unreadNoticeCount)。NoticeUi.kt 提供 NoticeBanner/ForceUpdateDialog。 |
-| L1 | `A-NOTICE` | Android 公告 / 强更 | TV/Pad 端公告横幅 + 强制更新：MainActivity 后台 NoticeCenter.load()，TvRoot 里层挂 NoticeLayer()(须在 TvRoot 内层以复用焦点框/LocalIndication，遥控器才看得到焦点)；普通公告顶部横幅可关(✕)、播放/沉浸时隐藏；强更全屏弹窗不可关；platform 按包名(TV/Pad)过滤。 |
+| L1 | `A-NOTICE` | Android 公告 / 强更 | TV/Pad 端公告横幅 + 强制更新：首页首新鲜包提交后后台 NoticeCenter.load()，TvRoot 里层挂 NoticeLayer()；普通公告顶部可关、播放/沉浸隐藏，强更不可关，platform 按包名过滤。 |
 | L2 | `D-NOTICE` | 公告 / 强更 | 三端公告/强更领域编排：加载 C-NOTICE 公告清单，按 平台+客户端版本号+生效时间窗 挑选强更与普通横幅；强更不可关且不把按键漏给下层播放器，横幅可关(仅进程内 dismissed 不持久化)；无公告/拉取失败静默降级、不影响主流程。 |
 | L3 | `C-NOTICE` | 公告中心 NoticeCenter(单源) | shared NoticeCenter：load() 多 base(playBases+historyBase) 依次 GET {base}/notice.json(带 X-Token、短超时、局域网更短)，解析 notices 按 id 去重；pick(curCode,platform) 按 mustUpdate/minCode/maxCode/startAt/endAt/platform 选强更与横幅，mustUpdate 一律不可关；拉取失败静默(lastError)，loaded 标志供 UI 等待。 |
 | L5 | `V-BACKLOG` | 看板·待解决问题面板 | 运行看板 admin.py 读 /var/lib/hgtv-sync/backlog.json，渲染「待解决问题」待办面板(未完成项清单，供内部跟踪)；只读，仅看板展示。 |

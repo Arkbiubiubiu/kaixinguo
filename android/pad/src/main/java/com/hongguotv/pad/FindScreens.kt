@@ -45,6 +45,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.verticalScroll
@@ -73,14 +74,26 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.runInterruptible
 import org.json.JSONObject
+
+/** 阻塞式网络请求放进可被协程取消打断的 IO；业务异常维持原来的兜底值。 */
+@OptIn(ExperimentalCoroutinesApi::class)
+private suspend fun <T> findNetworkIo(fallback: T, block: () -> T): T =
+    try {
+        runInterruptible(Dispatchers.IO, block)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Throwable) {
+        fallback
+    }
 
 /** 原版同款红描边胶囊（继续播放 / 刷新云端用）。 */
 @Composable
@@ -113,15 +126,6 @@ internal fun OutlinePill(text: String, enabled: Boolean = true, onClick: () -> U
 object FindMemo {
     var query: String = ""
     var searchQuery: String? = null
-    var cards: List<SeriesCard> = emptyList()
-    var searchId: String = ""
-    var offset: Int = 0
-    var hasMore: Boolean = false
-    // 普通筛选列表单独一份（不能和搜索结果共用 cards，否则从详情返回会串）
-    var listCards: List<SeriesCard> = emptyList()
-    var listSession: String = ""
-    var listOffset: Int = 0
-    var listHasMore: Boolean = false
     // 筛选条件也要记住：只记结果不记条件，从详情返回会看到「列表还是上次的、
     // 条件却清空了」的错位状态。
     var selected: List<Pair<String, String>> = emptyList()
@@ -147,6 +151,7 @@ object RankMemo {
     var monthSel: String = ""
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun FindScreen(
     onOpen: (SeriesCard) -> Unit,
@@ -173,21 +178,18 @@ fun FindScreen(
         }
         mutableStateListOf<Pair<String, String>>().apply { addAll(initial) }
     } // (key, id)
-    val cards = remember {
-        mutableStateListOf<SeriesCard>().apply {
-            // 从详情返回时先把上次的结果顶上，避免闪一下空白
-            addAll(if (FindMemo.searchQuery != null) FindMemo.cards else FindMemo.listCards)
-        }
-    }
+    // 页面结果只属于本次组合里的新鲜请求；FindMemo 只保留条件/关键词，
+    // 绝不在返回时把上次卡片先顶上来。
+    val cards = remember { mutableStateListOf<SeriesCard>() }
     var loading by remember { mutableStateOf(true) }
     var listLoading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     // 「重试」自增一次就重跑加载
     var retryTick by remember { mutableStateOf(0) }
     var filtersExpanded by remember { mutableStateOf(false) }
-    var session by remember { mutableStateOf(FindMemo.listSession) }
-    var offset by remember { mutableStateOf(FindMemo.listOffset) }
-    var hasMore by remember { mutableStateOf(FindMemo.listHasMore) }
+    var session by remember { mutableStateOf("") }
+    var offset by remember { mutableStateOf(0) }
+    var hasMore by remember { mutableStateOf(false) }
     // 从 FindMemo 恢复：从详情返回时关键词和结果都还在
     // 用 TextFieldValue（而不是 String）是为了自己掌握**光标位置**：
     // 遥控器上没有方向键挪光标，光标必须落在文字末尾，否则退回删除键删不掉
@@ -209,36 +211,57 @@ fun FindScreen(
     val focusManager = LocalFocusManager.current
     /** 第一个筛选 chip 的焦点请求器：搜索框按 ↓ 直接跳到这里 */
     val chipEntry = remember { FocusRequester() }
+    /** 最近搜索/联想首项的焦点请求器：有快捷词时 ↓ 先落到这里，再继续到筛选。 */
+    val quickEntry = remember { FocusRequester() }
     // 搜索框自己画焦点框：它不是 clickable，套不到全站那套白色焦点框，
     // 焦点进去后屏幕上毫无提示，用户会以为焦点丢了
     var searchFocused by remember { mutableStateOf(false) }
-    // 搜索分页（对齐 Windows：offset + search_id 续页）与联想候选
-    // 搜索分页也恢复：否则从详情返回后滑到底会从 offset=0 重拉，去重后一条不加
-    var searchOffset by remember { mutableStateOf(FindMemo.offset) }
-    var searchId by remember { mutableStateOf(FindMemo.searchId) }
-    var searchHasMore by remember { mutableStateOf(FindMemo.hasMore) }
+    // 分页游标只属于本次页面请求，不从上次进程/上次详情返回场景恢复。
+    var searchOffset by remember { mutableStateOf(0) }
+    var searchId by remember { mutableStateOf("") }
+    var searchHasMore by remember { mutableStateOf(false) }
+    var loadedKey by remember { mutableStateOf("") }
     val suggest = remember { mutableStateListOf<String>() }
+    var recentSearches by remember { mutableStateOf(Store.searchHistory) }
     val grid = UiMemo.findGrid
+    val keyboardController = LocalSoftwareKeyboardController.current
 
     val selectedMap = selected.toMap()
+    val requestKey = if (searchQuery != null) {
+        "search:$searchQuery"
+    } else {
+        "filter:" + selected.joinToString("|") { "${it.first}=${it.second}" }
+    }
+    val showingCurrent = loadedKey == requestKey
+    val visibleCards = if (showingCurrent) cards else emptyList()
+    // 从详情返回时条件/关键词没变，保留 UiMemo.findGrid 的记录位置；真正换条件才回顶。
+    val initialRequestKey = remember { requestKey }
+    val queryText = query.text.trim()
+    val usingSuggestions = queryText.length >= 2 && suggest.isNotEmpty()
+    val quickWords = when {
+        searchQuery != null -> emptyList()
+        isTv && usingSuggestions -> suggest.take(8)
+        // 触屏/平板仍用输入框下方的 Popup 联想，避免同一份候选重复出现两遍。
+        !isTv && usingSuggestions -> emptyList()
+        queryText.isBlank() -> recentSearches.take(8)
+        else -> emptyList()
+    }
 
     // 原版同款联动：体裁（大类）一变，筛选面板整块重拉——
     // 主题 / 设定 / 背景的小类是跟着体裁走的，不同体裁下选项完全不同。
     // 重拉后，在新面板里已经找不到的旧选择（id 变了的行）自动作废。
     val genreSel = selectedMap["genre"] ?: ""
-    LaunchedEffect(genreSel) {
-        // 命中内存缓存时瞬时渲染；未命中最多退避重试 3 次
-        if (Api.hasCachedRows(genreSel)) {
-            rows.clear()
-            rows.addAll(Api.findRowsCached(genreSel))
-            normalizeFilterRows(rows)
+    val searchMode = searchQuery != null
+    LaunchedEffect(genreSel, searchMode) {
+        rows.clear()
+        if (searchMode) {
             loading = false
             return@LaunchedEffect
         }
         loading = true
         var r: List<FilterRow> = emptyList()
         for (attempt in 0 until 3) {
-            r = withContext(Dispatchers.IO) { runCatching { Api.findRowsCached(genreSel) }.getOrDefault(emptyList()) }
+            r = findNetworkIo(emptyList()) { Api.findRows(genreSel) }
             if (r.isNotEmpty()) break
             if (attempt < 2) delay(1500L * (attempt + 1))
         }
@@ -256,85 +279,95 @@ fun FindScreen(
     // 筛选条件写回记忆（离开页面后从详情返回还能对得上）
     LaunchedEffect(selectedMap) { FindMemo.selected = selected.toList() }
 
-    // 从详情返回：条件 + 结果都还在，就不要再拉一次（否则会清空列表、跳回顶部）
-    var restoredOnce by remember {
-        mutableStateOf(
-            if (FindMemo.searchQuery != null) FindMemo.cards.isNotEmpty()
-            else FindMemo.listCards.isNotEmpty()
-        )
-    }
-
-    LaunchedEffect(selectedMap, retryTick) {
-        if (searchQuery != null) return@LaunchedEffect
-        if (restoredOnce) { restoredOnce = false; return@LaunchedEffect }
+    /**
+     * 筛选与搜索共用一个首屏加载器：
+     * - 条件/关键词一变，旧 cards 立即清掉，loadedKey 只有在本次响应回来后更新；
+     * - 页面重新组合（从详情返回）也会重新发本次请求，不复用 FindMemo 旧结果；
+     * - 分页游标只从本次首屏响应初始化，避免跨请求串页。
+     */
+    LaunchedEffect(requestKey, retryTick) {
+        val request = requestKey
+        val q = searchQuery
+        cards.clear()
+        loadedKey = ""
         listLoading = true
         error = null
-        val page = withContext(Dispatchers.IO) {
-            runCatching { Api.findList(selectedMap, 0, "") }.getOrNull()
+        session = ""
+        offset = 0
+        hasMore = false
+        searchOffset = 0
+        searchId = ""
+        searchHasMore = false
+        if (q != null) suggest.clear()
+
+        val page = findNetworkIo<FeedPage?>(null) {
+            if (q != null) Api.searchPage(q, 0, "")
+            else Api.findList(selectedMap, 0, "")
         }
-        cards.clear()
+        // 条件在请求期间又变了：本响应直接丢弃，不能覆盖新请求。
+        if (requestKey != request) return@LaunchedEffect
+        loadedKey = request
         if (page != null) {
             cards.addAll(page.cards)
-            session = page.sessionId
-            offset = page.nextOffset
-            hasMore = page.hasMore
-            FindMemo.listCards = page.cards
-            FindMemo.listSession = page.sessionId
-            FindMemo.listOffset = page.nextOffset
-            FindMemo.listHasMore = page.hasMore
-            if (page.cards.isEmpty()) error = "这个组合没有内容，换个筛选试试"
+            if (q != null) {
+                searchOffset = page.nextOffset
+                searchId = page.sessionId
+                searchHasMore = page.hasMore
+            } else {
+                session = page.sessionId
+                offset = page.nextOffset
+                hasMore = page.hasMore
+            }
+            if (page.cards.isEmpty()) {
+                error = if (q != null) "没搜到「$q」，换个关键词试试"
+                else "这个组合没有内容，换个筛选试试"
+            }
         } else {
-            error = "加载失败，稍后再试"
+            error = if (q != null) "搜索失败，稍后再试" else "加载失败，稍后再试"
         }
-        // 换筛选条件回到页首：否则还停在上一次的滚动位置，看到的是一半内容
-        runCatching { grid.scrollToItem(0) }
+        if (request != initialRequestKey) runCatching { grid.scrollToItem(0) }
         listLoading = false
     }
 
-    // 搜索模式
-    // 搜索结果首屏（提交搜索 / 换关键词时）
-    LaunchedEffect(searchQuery, retryTick) {
-        val q = searchQuery ?: return@LaunchedEffect
-        if (restoredOnce) { restoredOnce = false; return@LaunchedEffect }
-        listLoading = true
-        error = null
-        suggest.clear()
-        val page = withContext(Dispatchers.IO) {
-            runCatching { Api.searchPage(q, 0, "") }.getOrNull()
-        }
-        cards.clear()
-        if (page != null) {
-            cards.addAll(page.cards)
-            searchOffset = page.nextOffset
-            searchId = page.sessionId
-            searchHasMore = page.hasMore
-            // 记下来：进详情再返回时直接还原这一屏
-            FindMemo.cards = page.cards
-            FindMemo.searchId = page.sessionId
-            FindMemo.offset = page.nextOffset
-            FindMemo.hasMore = page.hasMore
-            if (page.cards.isEmpty()) error = "没搜到「$q」，换个关键词试试"
-        } else {
-            error = "搜索失败，稍后再试"
-        }
-        runCatching { grid.scrollToItem(0) }
-        listLoading = false
+    LaunchedEffect(typing) {
+        if (typing) keyboardController?.show()
+        else if (isTv) keyboardController?.hide()
     }
 
-    // 联想：输入 2 个字以上才开始问，250ms 防抖；提交搜索后就不再弹。
-    // TV 版整个关掉（见 isTv 说明）。
-    LaunchedEffect(query.text, searchQuery, isTv) {
+    // 联想：输入 2 个字以上才开始问，250ms 防抖；TV 也保留，改为页内大按钮呈现，
+    // 不用会抢焦点的小 Popup。
+    LaunchedEffect(query.text, searchQuery) {
         val w = query.text.trim()
-        if (isTv || searchQuery != null || w.length < 2) {
+        if (searchQuery != null || w.length < 2) {
             suggest.clear()
             return@LaunchedEffect
         }
+        // 输入一变就清掉上一关键词的联想，防抖期间也不展示旧候选。
+        suggest.clear()
         delay(250)
-        val words = withContext(Dispatchers.IO) {
-            runCatching { Api.searchSuggest(w) }.getOrDefault(emptyList())
-        }
+        val words = findNetworkIo(emptyList()) { Api.searchSuggest(w) }
         suggest.clear()
         suggest.addAll(words)
+    }
+
+    fun submitSearch(raw: String) {
+        val w = raw.trim()
+        if (w.isNotEmpty()) {
+            // 新搜索先清结果，绝不让上一个关键词的卡片在本次请求期间继续冒充结果。
+            cards.clear()
+            loadedKey = ""
+            query = TextFieldValue(w, TextRange(w.length))
+            Store.pushSearch(w)
+            recentSearches = Store.searchHistory
+            FindMemo.query = w
+            FindMemo.searchQuery = w
+            if (searchQuery == w) retryTick += 1 else searchQuery = w
+            suggest.clear()
+        } else {
+            FindMemo.searchQuery = null
+            searchQuery = null
+        }
+        typing = false
     }
 
 
@@ -360,58 +393,54 @@ fun FindScreen(
             val rowH = (cardW / 0.72f + 66.dp).coerceAtLeast(160.dp)
 
             // 滚到接近底部就续页。头部占一个 item，所以卡片索引要 -1。
-            LaunchedEffect(Unit) {
+            LaunchedEffect(requestKey) {
                 snapshotFlow { grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
                     .debounce(250)
                     .distinctUntilChanged()
                     .collect { last ->
+                        if (loadedKey != requestKey || listLoading || cards.isEmpty()) return@collect
                         if (searchQuery != null) {
                             // 搜索：还有下一页就继续拉（offset + search_id 续页）。
                             // 必须真的滚到最后一条才拉——只看「可见尾索引接近条数」的话，
                             // 结果刚好一两屏时一进页面就满足条件，会连环拉好几页（实测 20→80）。
-                            if (listLoading || !searchHasMore || cards.isEmpty()) return@collect
+                            if (!searchHasMore) return@collect
                             val info = grid.layoutInfo
                             if (last < info.totalItemsCount - 1) return@collect
                             listLoading = true
                             val q = searchQuery ?: return@collect
-                            val page = withContext(Dispatchers.IO) {
-                                runCatching { Api.searchPage(q, searchOffset, searchId) }.getOrNull()
+                            val pinKey = requestKey
+                            val page = findNetworkIo<FeedPage?>(null) {
+                                Api.searchPage(q, searchOffset, searchId)
                             }
+                            if (requestKey != pinKey) return@collect
                             if (page != null && page.cards.isNotEmpty()) {
                                 val known = cards.map { it.seriesId }.toSet()
                                 cards.addAll(page.cards.filter { it.seriesId !in known })
                                 searchOffset = page.nextOffset
                                 searchId = page.sessionId
                                 searchHasMore = page.hasMore
-                                FindMemo.cards = cards.toList()
-                                FindMemo.offset = searchOffset
-                                FindMemo.searchId = searchId
-                                FindMemo.hasMore = searchHasMore
                             } else {
                                 searchHasMore = false
                             }
                             listLoading = false
                             return@collect
                         }
-                        if (listLoading || !hasMore || cards.isEmpty()) return@collect
+                        if (!hasMore) return@collect
                         if (last - 1 < cards.size - 7) return@collect
                         listLoading = true
-                        val page = withContext(Dispatchers.IO) {
-                            runCatching { Api.findList(selectedMap, offset, session) }.getOrNull()
+                        val pinKey = requestKey
+                        val page = findNetworkIo<FeedPage?>(null) {
+                            Api.findList(selectedMap, offset, session)
                         }
+                        if (requestKey != pinKey) return@collect
                         if (page != null && page.cards.isNotEmpty()) {
                             val known = cards.map { it.seriesId }.toSet()
                             cards.addAll(page.cards.filter { it.seriesId !in known })
                             session = page.sessionId
                             offset = page.nextOffset
                             hasMore = page.hasMore
-                            FindMemo.listCards = cards.toList()
-                            FindMemo.listSession = session
-                            FindMemo.listOffset = offset
-                            FindMemo.listHasMore = hasMore
                         } else {
                             hasMore = false
-                            FindMemo.listHasMore = false
                         }
                         listLoading = false
                     }
@@ -452,14 +481,7 @@ fun FindScreen(
                                 ),
                                 // 回车/键盘「搜索」键直接提交（对齐 Windows 的 Enter 搜索）
                                 keyboardActions = androidx.compose.foundation.text.KeyboardActions(
-                                    onSearch = {
-                                        val w = query.text.trim()
-                                        if (w.isNotEmpty()) {
-                                            searchQuery = w
-                                            FindMemo.searchQuery = w
-                                        }
-                                        typing = false
-                                    },
+                                    onSearch = { submitSearch(query.text) },
                                 ),
                                 // 遥控器上这是唯一能出输入框的口子：
                                 // 单行输入框里上下键本来没用，拦下来把焦点送给相邻控件。
@@ -470,7 +492,7 @@ fun FindScreen(
                                         else Modifier,
                                     )
                                     .fillMaxWidth()
-                                    .height(42.dp)
+                                    .height(if (isTv) 48.dp else 42.dp)
                                     .onFocusChanged {
                                         searchFocused = it.isFocused
                                         onSearchFocus(it.isFocused)
@@ -524,8 +546,15 @@ fun FindScreen(
                                             // 实测：几何搜索从输入框往 ↓ 找不到筛选 chip（chips 在横向滚动容器里，
                                             // 好像自成一个焦点区）。顺序焦点（等价 TAB）不受这个限制，所以用它。
                                             Key.DirectionDown -> {
-                                                val r0 = runCatching { chipEntry.requestFocus() }
-                                                val d = if (r0.isSuccess) true else focusManager.moveFocus(FocusDirection.Down)
+                                                val rq = if (quickWords.isNotEmpty()) {
+                                                    runCatching { quickEntry.requestFocus() }
+                                                } else {
+                                                    Result.failure(IllegalStateException())
+                                                }
+                                                val d = if (rq.isSuccess) true else {
+                                                    val r0 = runCatching { chipEntry.requestFocus() }
+                                                    if (r0.isSuccess) true else focusManager.moveFocus(FocusDirection.Down)
+                                                }
                                                 val nx = if (!d) focusManager.moveFocus(FocusDirection.Next) else false
                                                 val rt = if (!d && !nx) focusManager.moveFocus(FocusDirection.Right) else false
                                                 d || nx || rt
@@ -566,10 +595,7 @@ fun FindScreen(
                                             Row(
                                                 Modifier
                                                     .fillMaxWidth()
-                                                    .clickable {
-                                                        query = TextFieldValue(word, TextRange(word.length))
-                                                        searchQuery = word
-                                                    }
+                                                    .clickable { submitSearch(word) }
                                                     .padding(horizontal = 16.dp, vertical = 10.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
                                             ) {
@@ -593,27 +619,27 @@ fun FindScreen(
                                     // 点名跳到第一颗 chip，保证遥控器一路走得到卡片
                                     .onPreviewKeyEvent { ev ->
                                         if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionDown) {
-                                            val r0 = runCatching { chipEntry.requestFocus() }
+                                            val quick = if (quickWords.isNotEmpty()) {
+                                                runCatching { quickEntry.requestFocus() }
+                                            } else {
+                                                Result.failure(IllegalStateException())
+                                            }
+                                            val r0 = if (quick.isSuccess) quick else runCatching { chipEntry.requestFocus() }
                                             val r1 = if (r0.isSuccess) true else focusManager.moveFocus(FocusDirection.Down)
                                             val r2 = if (!r1) focusManager.moveFocus(FocusDirection.Next) else false
                                             r1 || r2
                                         } else false
                                     }
-                                    .height(42.dp)
+                                    .height(if (isTv) 48.dp else 42.dp)
                                     .clip(RoundedCornerShape(21.dp))
                                     .background(Red)
                                     .clickable {
                                         if (searchQuery == null || reSearch) {
-                                            if (q.isNotBlank()) Store.pushSearch(q)
-                                            searchQuery = q.ifEmpty { null }
-                                            // 按钮提交这条路径也要写进记忆，否则从详情返回后
-                                            // 关键词还在、结果却没了（回到筛选页）
-                                            FindMemo.searchQuery = searchQuery
-                                            FindMemo.query = q
+                                            submitSearch(q)
                                         } else {
-                                            searchQuery = null
                                             FindMemo.searchQuery = null
-                                            FindMemo.cards = emptyList()
+                                            searchQuery = null
+                                            typing = false
                                         }
                                     }
                                     .padding(horizontal = 24.dp),
@@ -627,13 +653,61 @@ fun FindScreen(
                                 )
                             }
                             // 与 PC 同位置：搜索按钮右侧。接口不给总数，写「已加载」才不骗人
-                            Text("已加载 ${cards.size} 部", color = TextDim, fontSize = 14.sp)
+                            Text("已加载 ${visibleCards.size} 部", color = TextDim, fontSize = 14.sp)
+                        }
+
+                        if (quickWords.isNotEmpty()) {
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    if (usingSuggestions) "搜索联想" else "最近搜索",
+                                    color = TextDim,
+                                    fontSize = 13.sp,
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    quickWords.forEachIndexed { index, word ->
+                                        Box(
+                                            Modifier
+                                                .then(
+                                                    if (index == 0) Modifier.focusRequester(quickEntry)
+                                                    else Modifier
+                                                )
+                                                .height(if (isTv) 44.dp else 36.dp)
+                                                .clip(RoundedCornerShape(21.dp))
+                                                .background(PanelHi)
+                                                .border(
+                                                    1.dp,
+                                                    Color(0x1FFFFFFF),
+                                                    RoundedCornerShape(21.dp),
+                                                )
+                                                .clickable { submitSearch(word) }
+                                                .padding(horizontal = 16.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text(
+                                                word,
+                                                color = TextMain,
+                                                fontSize = if (isTv) 15.sp else 14.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
 
                         if (showFilter) {
                             if (rows.isEmpty()) {
                                 Box(Modifier.fillMaxWidth().height(50.dp), contentAlignment = Alignment.Center) {
-                                    LoadingSpinner(size = 24.dp, stroke = 2.5.dp)
+                                    Text("正在获取最新筛选条件…", color = TextDim, fontSize = 13.sp)
                                 }
                             }
                             // 默认收起：只显示「体裁」一行，点「筛选」再展开全部条件（首屏给卡片留空间）
@@ -686,13 +760,28 @@ fun FindScreen(
                     }
                 }
 
-                if (loading && cards.isEmpty()) {
+                val waitingFresh = visibleCards.isEmpty() &&
+                    (!showingCurrent || listLoading || loading)
+                if (waitingFresh) {
                     item(span = { GridItemSpan(6) }, key = "find_loading") {
                         Box(Modifier.fillMaxWidth().height(rowH), contentAlignment = Alignment.Center) {
-                            LoadingBlock()
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                repeat(6) {
+                                    Box(
+                                        Modifier
+                                            .weight(1f)
+                                            .aspectRatio(0.72f)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(PanelHi),
+                                    )
+                                }
+                            }
                         }
                     }
-                } else if (cards.isEmpty()) {
+                } else if (visibleCards.isEmpty()) {
                     item(span = { GridItemSpan(6) }, key = "find_empty") {
                         Box(Modifier.fillMaxWidth().height(rowH), contentAlignment = Alignment.Center) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -706,25 +795,22 @@ fun FindScreen(
                     }
                 }
 
-                gridItems(cards, key = { it.seriesId }) { card ->
+                gridItems(visibleCards, key = { it.seriesId }) { card ->
                     SeriesCardView(
                         card = card,
                         modifier = Modifier.fillMaxWidth(),
                         cardHeight = rowH,
-                        onClick = {
-                            Api.stashCard(card)
-                            onOpen(card)
-                        },
+                        onClick = { onOpen(card) },
                     )
                 }
 
-                if (listLoading && cards.isNotEmpty()) {
+                if (listLoading && visibleCards.isNotEmpty()) {
                     item(span = { GridItemSpan(6) }, key = "find_more") {
                         Box(Modifier.fillMaxWidth().height(44.dp), contentAlignment = Alignment.Center) {
-                            LoadingSpinner(size = 26.dp, stroke = 3.dp)
+                            Text("正在获取更多最新结果…", color = TextDim, fontSize = 13.sp)
                         }
                     }
-                } else if (!hasMore && cards.isNotEmpty() && searchQuery == null) {
+                } else if (!hasMore && visibleCards.isNotEmpty() && searchQuery == null) {
                     item(span = { GridItemSpan(6) }, key = "find_end") {
                         Box(Modifier.fillMaxWidth().height(40.dp), contentAlignment = Alignment.Center) {
                             Text("没有更多了", color = TextDim, fontSize = 12.sp)
@@ -753,6 +839,7 @@ internal fun FilterGroup(
     firstFocus: FocusRequester?,
     onPick: (String) -> Unit,
 ) {
+    val isTv = Store.appContext.packageName.endsWith("nativeapp")
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
         Text(
             label,
@@ -771,7 +858,7 @@ internal fun FilterGroup(
                 Box(
                     Modifier
                         .then(if (i == 0 && firstFocus != null) Modifier.focusRequester(firstFocus) else Modifier)
-                        .height(28.dp)
+                        .height(if (isTv) 40.dp else 28.dp)
                         .clip(RoundedCornerShape(8.dp))
                         // 与 PC 一致：选中是红薄底 + 红字 + 细红边，实心红只给动作按钮
                         .background(if (sel) Red.copy(alpha = 0.16f) else Panel)
@@ -781,13 +868,13 @@ internal fun FilterGroup(
                             RoundedCornerShape(8.dp),
                         )
                         .clickable { onPick(if (sel) "" else id) }
-                        .padding(horizontal = 10.dp),
+                        .padding(horizontal = if (isTv) 14.dp else 10.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         text,
                         color = if (sel) Color(0xFFFF6B6D) else TextDim,
-                        fontSize = 12.sp,
+                        fontSize = if (isTv) 14.sp else 12.sp,
                         maxLines = 1,
                     )
                 }

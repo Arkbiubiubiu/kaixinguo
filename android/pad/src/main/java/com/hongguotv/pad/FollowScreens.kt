@@ -74,14 +74,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @Composable
 fun FollowReserveScreen(
     initialMode: Int,
@@ -90,54 +94,53 @@ fun FollowReserveScreen(
     onLogin: () -> Unit = {},
 ) {
     val mode = initialMode
-    // 追更/预约的列表、tab、搜索词都存 UiMemo：进详情返回不再跳回第一个 tab / 清空搜索
-    val cards = if (mode == 0) UiMemo.followCards else UiMemo.reserveCards
-    var loading by remember { mutableStateOf(cards.isEmpty()) }
-    var error by remember { mutableStateOf<String?>(null) }
+    // 只保留 tab/搜索词；追更和预约卡片每次进入都重新从账号拉取。
+    val cards = remember(mode) { mutableStateListOf<SeriesCard>() }
+    var loading by remember(mode) { mutableStateOf(true) }
+    var error by remember(mode) { mutableStateOf<String?>(null) }
     // 失败后点「重新加载」用：自增一次就重新拉一遍
-    var reload by remember { mutableStateOf(0) }
+    var reload by remember(mode) { mutableStateOf(0) }
     // 0 = 第一个 tab（追更的剧 / 已上线），1 = 第二个（更新提醒 / 待上线）
-    var tab by remember { mutableStateOf(if (mode == 0) UiMemo.followTab else UiMemo.reserveTab) }
-    var query by remember { mutableStateOf(if (mode == 0) UiMemo.followQuery else UiMemo.reserveQuery) }
+    var tab by remember(mode) { mutableStateOf(if (mode == 0) UiMemo.followTab else UiMemo.reserveTab) }
+    var query by remember(mode) { mutableStateOf(if (mode == 0) UiMemo.followQuery else UiMemo.reserveQuery) }
     val scope = rememberCoroutineScope()
     val isTv = Store.appContext.packageName.endsWith("nativeapp")
 
     LaunchedEffect(mode, reload) {
-        val at = if (mode == 0) UiMemo.followAt else UiMemo.reserveAt
-        if (Store.loggedIn && reload == 0 && cards.isNotEmpty() &&
-            System.currentTimeMillis() - at < UiMemo.RETURN_TTL_MS
-        ) {
-            loading = false
-            return@LaunchedEffect
-        }
+        cards.clear()
         error = null
+        loading = true
         if (!Store.loggedIn) {
             error = if (mode == 0) "追更跟着账号走，请先到「我的」用手机号登录"
             else "预约跟着账号走，请先到「我的」用手机号登录"
             loading = false
             return@LaunchedEffect
         }
-        // C：重拉时**保留旧卡片**（不先清空显示 0）；只有完全没有缓存才转圈。失败则保留旧数据。
-        val hadCache = cards.isNotEmpty()
-        loading = !hadCache
-        val result = withContext(Dispatchers.IO) {
-            // B：恢复快路径（3分钟缓存，平时秒开）；正确性靠预约成功后 Api listCache + UiMemo 预约缓存彻底失效
-            runCatching { if (mode == 0) Api.followList() else Api.reserveListCached() }
+        val (result, remoteHistory) = coroutineScope {
+            val list = async {
+                runInterruptible(Dispatchers.IO) {
+                    runCatching { if (mode == 0) Api.followList() else Api.reserveList() }
+                }
+            }
+            val history = async {
+                withTimeoutOrNull(10_000L) {
+                    runInterruptible(Dispatchers.IO) {
+                        runCatching { Api.officialHistory(1) }.getOrNull()
+                    }
+                }
+            }
+            list.await() to history.await()
         }
+        remoteHistory?.takeIf { it.isNotEmpty() }?.let { Store.mergeHistory(it) }
         result.onSuccess { fresh ->
-            if (hadCache) cards.diffUpdate(fresh) { it.seriesId }
-            else cards.addAll(fresh)
+            cards.clear()
+            cards.addAll(fresh)
             error = null
         }
         result.onFailure {
-            // 有旧卡片就保留（不把界面刷成空/0，避免"加载中"被误读成"预约没了"）
-            if (!hadCache) error = if (mode == 0) "追更列表没加载出来" else "预约列表没加载出来"
+            error = if (mode == 0) "追更列表没加载出来" else "预约列表没加载出来"
         }
         loading = false
-        if (cards.isNotEmpty()) {
-            if (mode == 0) UiMemo.followAt = System.currentTimeMillis()
-            else UiMemo.reserveAt = System.currentTimeMillis()
-        }
     }
 
     // 追更：未看集数 > 0 的算「有更新」；预约：按 is_online 分两栏
@@ -150,7 +153,7 @@ fun FollowReserveScreen(
     // 待上线行直接取消预约（写后校验 Ok 才从列表移除；失败保留）
     fun cancelReserveOne(id: String) {
         scope.launch {
-            val ok = withContext(Dispatchers.IO) {
+            val ok = runInterruptible(Dispatchers.IO) {
                 runCatching { ShelfRepository.toggle(ShelfKind.Reserve, id, false) }.getOrDefault(false)
             }
             if (ok) {
@@ -267,7 +270,7 @@ fun FollowReserveScreen(
                     busy = true
                     scope.launch {
                         // 逐条取消并**校验结果**（后台已做"写后重拉确认"）；失败的不从列表移除，避免假取消
-                        val failed = withContext(Dispatchers.IO) {
+                        val failed = runInterruptible(Dispatchers.IO) {
                             ids.filter { id ->
                                 val ok = runCatching {
                                     if (mode == 0) ShelfRepository.toggle(ShelfKind.Follow, id, false)
@@ -330,7 +333,7 @@ fun FollowReserveScreen(
                     Modifier
                         .clip(RoundedCornerShape(16.dp))
                         .background(PanelHi)
-                        .clickable { reload++ }
+                        .clickable { loading = true; reload++ }
                         .padding(horizontal = 18.dp, vertical = 9.dp),
                 ) {
                     Text("重新加载", color = TextMain, fontSize = 13.sp)
@@ -428,7 +431,8 @@ fun FollowReserveScreen(
                         playable = mode == 0 || !card.upcoming,
                         onPlay = { onPlay(card.seriesId) },
                         onDetail = { onOpen(card.seriesId) },
-                        reserveState = card.reserved || Store.contains(Store.KEY_RESERVE, card.seriesId),
+                        reserveState = card.reserved ||
+                            (!Store.loggedIn && Store.contains(Store.KEY_RESERVE, card.seriesId)),
                         onToggleReserve = if (mode == 1 && card.upcoming) ({ cancelReserveOne(card.seriesId) }) else null,
                     )
                 }

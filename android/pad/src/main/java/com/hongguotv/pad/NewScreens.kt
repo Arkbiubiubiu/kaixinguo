@@ -74,65 +74,59 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @Composable
 fun NewDramaScreen(onOpen: (SeriesCard) -> Unit, onPlay: (String) -> Unit = {}) {
-    // 页面状态放 UiMemo：进详情页时这个页面会离开组合，局部 remember 全丢，
-    // 返回后就会跳回「新剧推荐 · 全部」、滚动位置也归零（2026-11-16 用户反馈）。
+    // 只保留页签/筛选/滚动位置；新剧卡片每次进入都重新请求最新数据。
     var tab by remember { mutableStateOf(UiMemo.newTab) }      // 0 新剧推荐 1 上新日历
     var gender by remember { mutableStateOf(UiMemo.newGender) }   // 0 全部 1 男频 2 女频（原版映射）
-    val cards = UiMemo.newCards
-    var loading by remember { mutableStateOf(cards.isEmpty()) }
+    val cards = remember { mutableStateListOf<SeriesCard>() }
+    var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
-    // 失败后点「重新加载」用：自增一次就重新拉一遍（返回页面时保持 0，不触发重拉）
     var reload by remember { mutableStateOf(0) }
-    var session by remember { mutableStateOf(UiMemo.newSession) }
-    var offset by remember { mutableStateOf(UiMemo.newOffset) }
-    var hasMore by remember { mutableStateOf(UiMemo.newHasMore) }
+    var session by remember { mutableStateOf("") }
+    var offset by remember { mutableStateOf(0) }
+    var hasMore by remember { mutableStateOf(true) }
     var loadingMore by remember { mutableStateOf(false) }
     val grid = UiMemo.newGrid
+    fun resetNewScroll() {
+        runCatching { grid.requestScrollToItem(0) }
+    }
+    fun beginNewReload() {
+        cards.clear()
+        error = null
+        loading = true
+        hasMore = true
+        resetNewScroll()
+    }
 
     LaunchedEffect(tab, gender, reload) {
         if (tab != 0) return@LaunchedEffect
-        val key = "$tab|$gender"
-        // 从详情返回（reload=0）且分类没变、数据还新鲜：保留分页进度和滚动位置，不重拉第一页
-        if (reload == 0 && UiMemo.newKey == key && cards.isNotEmpty() &&
-            System.currentTimeMillis() - UiMemo.newAt < 10 * 60_000L
-        ) {
-            loading = false
-            return@LaunchedEffect
-        }
-        UiMemo.newKey = ""
+        cards.clear()
         loading = true
         error = null
         hasMore = true
+        session = ""
+        offset = 0
         loadingMore = false
         var err: String? = null
-        val page = withContext(Dispatchers.IO) {
-            try { Api.newDramaCached(gender, 0, "") } catch (e: Exception) { err = e.message; null }
+        val page = runInterruptible(Dispatchers.IO) {
+            try { Api.newDrama(gender, 0, "") } catch (e: Exception) { err = e.message; null }
         }
-        cards.clear()
-        // 换分类/重新加载：回到顶部（从详情返回走上面的提前 return，不会滚）
-        // 用 requestScrollToItem（非挂起）：此时列表还在 loading 分支、没进组合，
-        // scrollToItem 会一直等布局挂载，把整个加载流程挂死（实测 2.2.192 一直转圈）。
-        runCatching { grid.requestScrollToItem(0) }
         if (page != null && page.cards.isNotEmpty()) {
             cards.addAll(page.cards)
             session = page.sessionId
             offset = page.nextOffset
             hasMore = page.hasMore
-            UiMemo.newSession = page.sessionId
-            UiMemo.newOffset = page.nextOffset
-            UiMemo.newHasMore = page.hasMore
-            UiMemo.newKey = key
-            UiMemo.newAt = System.currentTimeMillis()
         } else {
             error = "新剧加载失败" + (err?.takeIf { it.isNotBlank() }?.let { "：$it" } ?: "")
         }
@@ -154,7 +148,7 @@ fun NewDramaScreen(onOpen: (SeriesCard) -> Unit, onPlay: (String) -> Unit = {}) 
                     val g = gender
                     val o = offset
                     val s = session
-                    val page = withContext(Dispatchers.IO) {
+                    val page = runInterruptible(Dispatchers.IO) {
                         runCatching { Api.newDrama(g, o, s) }.getOrNull()
                     }
                     // 请求期间用户可能切了分类：只接收与发起时同一分类的结果
@@ -165,12 +159,8 @@ fun NewDramaScreen(onOpen: (SeriesCard) -> Unit, onPlay: (String) -> Unit = {}) 
                         session = page.sessionId
                         offset = page.nextOffset
                         hasMore = page.hasMore
-                        UiMemo.newSession = page.sessionId
-                        UiMemo.newOffset = page.nextOffset
-                        UiMemo.newHasMore = page.hasMore
                     } else {
                         hasMore = false
-                        UiMemo.newHasMore = false
                     }
                 } finally {
                     loadingMore = false
@@ -186,7 +176,10 @@ fun NewDramaScreen(onOpen: (SeriesCard) -> Unit, onPlay: (String) -> Unit = {}) 
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             listOf("新剧推荐", "上新日历").forEachIndexed { i, label ->
-                TvChip(label, selected = tab == i) { tab = i; UiMemo.newTab = i }
+                TvChip(label, selected = tab == i) {
+                    if (tab != i) beginNewReload()
+                    tab = i; UiMemo.newTab = i
+                }
             }
         }
         if (tab == 0) {
@@ -196,14 +189,24 @@ fun NewDramaScreen(onOpen: (SeriesCard) -> Unit, onPlay: (String) -> Unit = {}) 
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 listOf("全部", "男频", "女频").forEachIndexed { i, label ->
-                    TvChip(label, selected = gender == i) { gender = i; UiMemo.newGender = i }
+                    TvChip(label, selected = gender == i) {
+                        if (gender != i) beginNewReload()
+                        gender = i; UiMemo.newGender = i
+                    }
                 }
             }
         }
         when {
             tab == 1 -> CalendarTab(onOpen, onPlay)
             loading && cards.isEmpty() -> StatusBox(loading = true, error = null)
-            error != null && cards.isEmpty() -> StatusBox(loading = false, error = error)
+            error != null && cards.isEmpty() -> StatusBox(
+                loading = false, error = error,
+                onRetry = { beginNewReload(); reload++ },
+            )
+            cards.isEmpty() -> StatusBox(
+                loading = false, error = null, empty = true,
+                emptyText = "这个分类暂时没有新剧",
+            )
             else -> BoxWithConstraints(Modifier.fillMaxSize()) {
                 // 和首页同一套算法：两行正好铺满，第二行不会被屏幕边缘切掉
                 val gap = 12.dp
@@ -252,23 +255,23 @@ internal data class CalendarItem(
  * 3. 发布时间是 `schedule_publish_time`（秒），**要连日期一起显示**（09-27 12:00）。
  *    只显示 HH:mm 时，平台统一给的 00:0x 看着就像 bug。
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 @Composable
 internal fun CalendarTab(onOpen: (SeriesCard) -> Unit, onPlay: (String) -> Unit) {
     val dayFmt = remember { java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.CHINA) }
     val stampFmt = remember { java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.CHINA) }
-    val days = UiMemo.calDays
-    val byDay = UiMemo.calByDay
-    // 选中的日期放 UiMemo：从详情返回时回到用户切到的那一天（比如 11-15），
-    // 而不是被首屏逻辑重置回「今天」。
+    val days = remember { mutableStateListOf<String>() }
+    val byDay = remember { mutableStateMapOf<String, MutableList<CalendarItem>>() }
+    // 只记住用户选的日期；日历内容每次进入都重新拉取。
     var selected by remember { mutableStateOf(UiMemo.calSelected) }
-    var loading by remember { mutableStateOf(days.isEmpty()) }
+    var loading by remember { mutableStateOf(true) }
     var dayLoading by remember { mutableStateOf(false) }
     // 日历首屏/单日失败要能重试：以前失败被当成「这天暂无上新」，用户以为真没内容
     var calFailed by remember { mutableStateOf(false) }
     var calRetry by remember { mutableStateOf(0) }
     var dayRetry by remember { mutableStateOf(0) }
     val dayError = remember { mutableStateMapOf<String, Boolean>() }
-    val more = UiMemo.calMore
+    val more = remember { mutableStateMapOf<String, Pair<Int, String>>() }
     val scope = rememberCoroutineScope()
 
     fun parseDay(j: JSONObject?): List<CalendarItem> {
@@ -317,7 +320,8 @@ internal fun CalendarTab(onOpen: (SeriesCard) -> Unit, onPlay: (String) -> Unit)
                     episodeCount = sd?.optInt("episode_cnt", 0) ?: o.optInt("episode_cnt", 0),
                     timeSec = ts,
                     online = o.optBoolean("is_online", false),
-                    subscribed = o.optBoolean("has_subscribed", false) || Store.contains(Store.KEY_RESERVE, sid),
+                    subscribed = o.optBoolean("has_subscribed", false) ||
+                        (!Store.loggedIn && Store.contains(Store.KEY_RESERVE, sid)),
                 ),
             )
         }
@@ -325,16 +329,14 @@ internal fun CalendarTab(onOpen: (SeriesCard) -> Unit, onPlay: (String) -> Unit)
     }
 
     LaunchedEffect(calRetry) {
-        // 从详情返回（calRetry=0）且数据还新鲜：保留用户切到的那一天、已加载的分页和滚动位置。
-        // 以前返回会重跑首屏，把 selected 重置回「今天」，看起来就是「跳回新剧推荐全部」。
-        if (calRetry == 0 && days.isNotEmpty() &&
-            System.currentTimeMillis() - UiMemo.calAt < 5 * 60_000L
-        ) {
-            loading = false
-            return@LaunchedEffect
-        }
+        days.clear()
+        byDay.clear()
+        more.clear()
+        dayError.clear()
+        loading = true
+        dayLoading = false
         calFailed = false
-        val j = withContext(Dispatchers.IO) { runCatching { Api.calendar() }.getOrNull() }
+        val j = runInterruptible(Dispatchers.IO) { runCatching { Api.calendar() }.getOrNull() }
         val data = j?.optJSONObject("data")
         val schema = data?.optJSONObject("calendar_schema")
         val def = schema?.optString("default_date").orEmpty()
@@ -367,36 +369,30 @@ internal fun CalendarTab(onOpen: (SeriesCard) -> Unit, onPlay: (String) -> Unit)
                 else -> days.first()
             }
             UiMemo.calSelected = selected
+            if (!byDay.containsKey(selected)) dayLoading = true
         }
         calFailed = days.isEmpty() && items.isEmpty()
-        UiMemo.calAt = System.currentTimeMillis()
         loading = false
     }
 
-    // 日期切换：把选中日期记进 UiMemo；只有「真的换了日期」才把列表滚回顶部，
-    // 从详情返回同一天时保持原滚动位置（比如停在《全家听见我心声》那一行）。
-    LaunchedEffect(selected) {
-        if (selected.isEmpty()) return@LaunchedEffect
-        UiMemo.calSelected = selected
-        if (UiMemo.calScrollDate != selected) {
-            UiMemo.calScrollDate = selected
-            runCatching { UiMemo.calTabList.requestScrollToItem(0) }
-        }
-    }
-
     // 选中没加载过的日期：带 target_date 重新请求（官方切日期的方式）
-    LaunchedEffect(selected, dayRetry) {
-        if (selected.isEmpty() || byDay.containsKey(selected)) return@LaunchedEffect
+    LaunchedEffect(selected, dayRetry, loading) {
+        if (loading || selected.isEmpty() || byDay.containsKey(selected)) return@LaunchedEffect
+        val day = selected
         dayLoading = true
-        val j = withContext(Dispatchers.IO) {
-            runCatching { Api.calendar(date = selected) }.getOrNull()
+        val j = runInterruptible(Dispatchers.IO) {
+            runCatching { Api.calendar(date = day) }.getOrNull()
+        }
+        if (selected != day || loading) {
+            if (!loading) dayLoading = false
+            return@LaunchedEffect
         }
         val list = parseDay(j)
-        byDay[selected] = list.toMutableList()
-        dayError[selected] = j == null
+        byDay[day] = list.toMutableList()
+        dayError[day] = j == null
         j?.optJSONObject("data")?.let { d ->
             if (d.optBoolean("has_more", false)) {
-                more[selected] = d.optInt("next_offset", list.size) to d.optString("session_id")
+                more[day] = d.optInt("next_offset", list.size) to d.optString("session_id")
             }
         }
         dayLoading = false
@@ -433,7 +429,10 @@ internal fun CalendarTab(onOpen: (SeriesCard) -> Unit, onPlay: (String) -> Unit)
         return
     }
     if (calFailed && days.isEmpty()) {
-        StatusBox(loading = false, error = "日历没加载出来（网络问题）", onRetry = { loading = true; calRetry++ })
+        StatusBox(
+            loading = false, error = "日历没加载出来（网络问题）",
+            onRetry = { loading = true; calRetry++; dayRetry++ },
+        )
         return
     }
 
@@ -454,7 +453,19 @@ internal fun CalendarTab(onOpen: (SeriesCard) -> Unit, onPlay: (String) -> Unit)
                         .width(72.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .background(if (sel) Red else Panel)
-                        .clickable { selected = day }
+                        .clickable {
+                            if (selected != day) {
+                                val needsFetch = !byDay.containsKey(day) || dayError[day] == true
+                                if (needsFetch) {
+                                    dayError[day] = false
+                                    byDay.remove(day)
+                                }
+                                dayLoading = needsFetch
+                                selected = day
+                                UiMemo.calSelected = day
+                                runCatching { UiMemo.calTabList.requestScrollToItem(0) }
+                            }
+                        }
                         .padding(vertical = 7.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
@@ -484,7 +495,12 @@ internal fun CalendarTab(onOpen: (SeriesCard) -> Unit, onPlay: (String) -> Unit)
             }
             dayItems.isEmpty() && dayError[selected] == true -> StatusBox(
                 loading = false, error = "这天的上新没加载出来（网络问题）",
-                onRetry = { dayError[selected] = false; byDay.remove(selected); dayRetry++ },
+                onRetry = {
+                    dayLoading = true
+                    dayError[selected] = false
+                    byDay.remove(selected)
+                    dayRetry++
+                },
             )
             dayItems.isEmpty() -> StatusBox(
                 loading = false, error = null, empty = true,
@@ -512,16 +528,17 @@ internal fun CalendarTab(onOpen: (SeriesCard) -> Unit, onPlay: (String) -> Unit)
                         },
                         onPlay = { onPlay(row.seriesId) },
                         onReserve = {
+                            val reserveDay = selected
                             scope.launch {
-                                val ok = withContext(Dispatchers.IO) {
+                                val ok = runInterruptible(Dispatchers.IO) {
                                     runCatching { ShelfRepository.toggle(ShelfKind.Reserve, row.seriesId, true) }.getOrDefault(false)
                                 }
                                 if (ok) {
-                                    byDay[selected]?.let { list ->
+                                    byDay[reserveDay]?.let { list ->
                                         val idx = list.indexOfFirst { it.seriesId == row.seriesId }
                                         if (idx >= 0) {
                                             list[idx] = list[idx].copy(subscribed = true)
-                                            byDay[selected] = list.toMutableList()
+                                            byDay[reserveDay] = list.toMutableList()
                                         }
                                     }
                                 }
@@ -541,24 +558,25 @@ internal fun CalendarTab(onOpen: (SeriesCard) -> Unit, onPlay: (String) -> Unit)
                                     .clip(RoundedCornerShape(50))
                                     .background(Panel)
                                     .clickable {
+                                        val moreDay = selected
                                         scope.launch {
                                             val (offset, session) = page
-                                            more.remove(selected)
-                                            val j = withContext(Dispatchers.IO) {
+                                            more.remove(moreDay)
+                                            val j = runInterruptible(Dispatchers.IO) {
                                                 runCatching {
-                                                    Api.calendar(date = selected, offset = offset, session = session)
+                                                    Api.calendar(date = moreDay, offset = offset, session = session)
                                                 }.getOrNull()
                                             }
                                             val moreItems = parseDay(j)
                                             if (moreItems.isNotEmpty()) {
-                                                val merged = (byDay[selected].orEmpty() + moreItems)
+                                                val merged = (byDay[moreDay].orEmpty() + moreItems)
                                                     .distinctBy { it.seriesId }
                                                     .toMutableList()
-                                                byDay[selected] = merged
+                                                byDay[moreDay] = merged
                                             }
                                             j?.optJSONObject("data")?.let { d ->
                                                 if (d.optBoolean("has_more", false)) {
-                                                    more[selected] =
+                                                    more[moreDay] =
                                                         d.optInt("next_offset", offset + moreItems.size) to
                                                         d.optString("session_id")
                                                 }

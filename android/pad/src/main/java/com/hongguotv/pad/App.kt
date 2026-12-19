@@ -105,32 +105,30 @@ fun App() {
     // 启动后自动查一次更新（局域网优先、外网兜底），有新版本直接弹窗
     var update by remember { mutableStateOf<UpdateInfo?>(null) }
     LaunchedEffect(Unit) {
+        FreshHomeBootstrap.awaitFirstFresh()
         update = runCatching { Updater.check(Store.appContext) }.getOrNull()
     }
     update?.let { info -> UpdateDialog(info) { update = null } }
-    // 启动即预热刷剧第一部：用户进「刷剧」时详情/档位/索引已经就绪
-    LaunchedEffect(Unit) {
-        kotlinx.coroutines.delay(2_500)
-        val first = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            runCatching { FeedCache.load("feed_36") }.getOrDefault(emptyList())
-        }.firstOrNull() ?: return@LaunchedEffect
-        FeedPreload.warm(first.seriesId)
-    }
     // 启动即后台预热历史缓存：首帧渲染不在主线程解析整份历史（progress() 之后全是 O(1) 查表）
     LaunchedEffect(Unit) {
+        FreshHomeBootstrap.awaitFirstFresh()
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             runCatching { HistoryStore.history() }
         }
     }
-    // 预约写成功后（任何入口）都清 App 层 UI 预约缓存，保证回到预约页重拉出正确数量
     LaunchedEffect(Unit) {
-        Api.onReserveChanged = { UiMemo.reserveAt = 0L }
+        FreshHomeBootstrap.awaitFirstFresh()
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { NoticeCenter.load() }
+            runCatching { Api.fetchFlags() }
+        }
     }
     // 打赏弹窗：侧栏「打赏」入口，纯展示不接支付，不进路由栈
     var donateOpen by remember { mutableStateOf(false) }
     // 追更未读角标：启动查一次，之后每 20 分钟一轮（与 PC 同周期）；进「追更」页清零
     var unreadFollow by remember { mutableStateOf(Store.followBadge) }
     LaunchedEffect(Unit) {
+        FreshHomeBootstrap.awaitFirstFresh()
         while (true) {
             if (Store.loggedIn) {
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -150,7 +148,12 @@ fun App() {
     }
 
     fun back() {
-        if (stack.size > 1) stack.removeAt(stack.lastIndex)
+        if (stack.size > 1) {
+            stack.removeAt(stack.lastIndex)
+            if (stack.lastOrNull() is Screen.Home) {
+                FreshHomeBootstrap.prime(preferredHomeTab().tabType)
+            }
+        }
     }
 
     // debug 直达（测试 VVC 等特定剧集用；release 不生效）
@@ -311,14 +314,6 @@ fun App() {
             }
         }
     }
-    // 找剧筛选面板预热：第一次进找剧页时筛选框要等接口返回才出现（比内容区慢），
-    // 进 App 就把默认体裁的筛选项拉好缓存
-    androidx.compose.runtime.LaunchedEffect(Unit) {
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            runCatching { Api.findRowsCached("") }
-        }
-    }
-
     /**
      * 侧栏确定 / →：切到该分类、把焦点送进内容区，并**锁住侧栏**。
      * 页面刚切过去时可能还没组合出可聚焦节点（数据在加载），所以带重试，
@@ -329,6 +324,14 @@ fun App() {
         if (screen is Screen.Donate) {
             donateOpen = true
         } else {
+            UiMemo.feedReturnKeep = false
+            UiMemo.feedCards = emptyList()
+            UiMemo.feedCursor = 0
+            UiMemo.feedPage = null
+            FeedPreload.clear()
+            if (screen is Screen.Home && stack.firstOrNull() !is Screen.Home) {
+                FreshHomeBootstrap.prime(preferredHomeTab().tabType)
+            }
             // 等同按确定选中该分类：清掉叠加页、切到目标页
             while (stack.size > 1) stack.removeAt(stack.lastIndex)
             stack[0] = screen
@@ -386,7 +389,12 @@ fun App() {
             // 触屏第一反应被无视，只能去按系统返回。
             enabled = if (railLockable) stack.size <= 1 && !railLocked else true,
             entryFocus = railEntry,
-            onFocused = { railFocused = it },
+            onFocused = {
+                railFocused = it
+                if (it is Screen.Home && stack.firstOrNull() !is Screen.Home) {
+                    FreshHomeBootstrap.prime(preferredHomeTab().tabType)
+                }
+            },
             // 侧栏上按确定 = 进这个板块（切换分类 + 焦点进内容区 + 锁侧栏）。
             // 只切页不进内容区的话，遥控器还停在侧栏上，等于没"进去"。
             // 右键不再算确认（用户明确要求：侧栏只认上下 + 确定），见 NavRail 里的按键处理。
@@ -489,14 +497,6 @@ fun App() {
             when (current) {
                 is Screen.Home -> HomeScreen(
                     onOpen = { push(Screen.Detail(it.seriesId)) },
-                    // 「继续看第 N 集」必须真的从第 N 集、上次秒数接着播；
-                    // 以前这里写死 1，按钮文字和实际起播集数对不上
-                    onPlay = { c ->
-                        val row = Store.history().firstOrNull { it.optString("seriesId") == c.seriesId }
-                        val ep = (row?.optInt("episode", 0) ?: 0).coerceAtLeast(1)
-                        val pos = row?.optLong("positionMs", 0L) ?: 0L
-                        push(Screen.Play(c.seriesId, ep, pos))
-                    },
                 )
                 is Screen.Feed -> FeedScreen(
                     onOpenDetail = { push(Screen.Detail(it)) },

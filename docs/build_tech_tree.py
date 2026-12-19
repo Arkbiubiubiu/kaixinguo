@@ -36,20 +36,20 @@ N = [
 
     # L1 Android
     dict(id="A-SHELL", layer="L1", name="Android App / 导航", summary="初始化、路由栈、侧栏、返回、Pad/TV 适配。", files=["MainActivity.kt", "App.kt", "Screen.kt"]),
-    dict(id="A-HOME", layer="L1", name="Android 首页", summary="三 tab、hero、卡片、继续看。", files=["HomeFeed.kt"]),
-    dict(id="A-FEED", layer="L1", name="Android 刷剧", summary="整屏连播、上下换剧；后 5 部详情、最近 2 部完整预载（回档 2.2.203 口径）。", files=["FeedScreen.kt", "FeedPreload.kt"]),
-    dict(id="A-DETAIL", layer="L1", name="Android 详情页", summary="详情、选集、季、剧评、相关推荐、继续看。", files=["DetailScreen.kt"]),
-    dict(id="A-PLAYER", layer="L1", name="Android 播放页", summary="起播、队列、预取、无缝切集、看门狗、历史、进度上报。", files=["PlayerScreen.kt"]),
-    dict(id="A-CHROME", layer="L1", name="Android 播放控制条", summary="进度条、播放/暂停、上下集、倍速、清晰度、选集、弹幕设置。", files=["PlayerChrome.kt"]),
-    dict(id="A-MISC", layer="L1", name="Android 其余页面", summary="找剧、排行、新剧、历史、收藏/点赞、追更、预约、我的、设置、演职员；新剧页视图/分类/日期/滚动存 UiMemo，返回不丢。", files=["FindScreens.kt", "RankScreens.kt", "NewScreens.kt", "RecordsScreens.kt", "FollowScreens.kt", "AccountScreens.kt", "SettingsScreen.kt", "CreatorScreens.kt"]),
+    dict(id="A-HOME", layer="L1", name="Android 首页", summary="三 tab、hero、卡片墙；不做首页继续看。Android 2.2.296 起业务内容只用本次新鲜响应：静态骨架、当前活跃请求预发/一次性接管、首批先落位其余骨架补新卡、换一批按已见 ID 去重；后台回前台重拉。", files=["HomeFeed.kt", "FreshHomeBootstrap.kt"]),
+    dict(id="A-FEED", layer="L1", name="Android 刷剧", summary="整屏连播、上下换剧；从菜单/侧栏进入、切分类、重试均清空旧列表并 refresh 现拉，只有从详情/播放直接返回同一活跃会话才恢复现场；屏蔽清单后台同步、续推失败停止轮询并给重试。", files=["FeedScreen.kt", "FeedPreload.kt"]),
+    dict(id="A-DETAIL", layer="L1", name="Android 详情页", summary="详情、选集、季、剧评、相关推荐、继续看；Android 2.2.296 起每次进入并行拉最新详情、收藏/预约状态和官方历史，旧详情立即清空；旧卡片 stash 兜底已删除。", files=["DetailScreen.kt"]),
+    dict(id="A-PLAYER", layer="L1", name="Android 播放页", summary="起播、队列、预取、无缝切集、看门狗、历史、进度上报；详情走当前活跃新取窗/现拉，失败可重试；控制条聚焦时不自动隐藏，失败重试防连按，TV 媒体键/快进提示补齐。", files=["PlayerScreen.kt"]),
+    dict(id="A-CHROME", layer="L1", name="Android 播放控制条", summary="进度条、播放/暂停、上下集、倍速、清晰度、选集、弹幕设置；更多菜单首焦进入评论项。", files=["PlayerChrome.kt"]),
+    dict(id="A-MISC", layer="L1", name="Android 其余页面", summary="找剧、排行、新剧、历史、收藏/点赞、追更、预约、我的、设置、演职员；UiMemo 只保留选择/滚动，不保存卡片和详情；找剧 TV 展示最近搜索与联想，搜索/筛选变更立即清旧结果。", files=["FindScreens.kt", "RankScreens.kt", "NewScreens.kt", "RecordsScreens.kt", "FollowScreens.kt", "AccountScreens.kt", "SettingsScreen.kt", "CreatorScreens.kt"]),
     dict(id="A-SOCIAL", layer="L1", name="Android 评论/弹幕/打赏", summary="单集评论、剧评、弹幕窗口/发送、打赏码。", files=["CommentsPanel.kt", "Danmaku.kt", "DonateDialog.kt"]),
     dict(id="A-LOGIN", layer="L1", name="Android 登录/配对", summary="短信 MFA、账号 cookies、匹配码。", files=["Login.kt", "LoginScreen.kt: 账号区"]),
 
     # L2 domains
-    dict(id="D-CATALOG", layer="L2", name="内容目录", summary="首页/找剧/排行/新剧/日历的数据编排与缓存；新剧翻页必须带 session_id（只传 offset 上游会重复第 1 页）。", files=["HomeFeed.kt / FeedCache.kt", "Api.landpage/tab/search/rank/new"]),
-    dict(id="D-DETAIL", layer="L2", name="详情/选集/季", summary="详情、集数映射、季切换、相关推荐、剧评。", files=["DetailScreen.kt 两端", "Api.ensureDetail/seasons/reviews/related"]),
+    dict(id="D-CATALOG", layer="L2", name="内容目录", summary="首页/找剧/排行/新剧/日历的数据编排；Android 2.2.296 起删除业务列表缓存与 FeedCache，展示项必须由本次请求取得；新剧翻页必须带 session_id（只传 offset 上游会重复第 1 页）。", files=["HomeFeed.kt", "FindScreens.kt", "RankScreens.kt", "NewScreens.kt", "Api.landpage/tab/search/rank/new"]),
+    dict(id="D-DETAIL", layer="L2", name="详情/选集/季", summary="详情、集数映射、季切换、相关推荐、剧评；Android 展示每次都通过 fetchSeriesDetailFresh/活跃短窗现拉，相关推荐、季清单、剧评不做小时级缓存。", files=["DetailScreen.kt 两端", "Api.fetchSeriesDetailFresh/seasons/reviews/related"]),
     dict(id="D-PLAY", layer="L2", name="播放编排", summary="选档、取流、预取、队列、无缝切集、看门狗、清晰度/倍速；**全 VVC 集先等转码 job 再选档**；**下一集未就绪不得预排后一集，防止播完跳过 N+1**。", files=["PlayerScreen.kt / Player.kt", "PlaybackSession.kt", "PlaybackSourcePlanner.kt", "PlaybackGuard.kt", "PlayerUiState.kt", "PlaybackPrefetch.kt", "FeedPreload.kt"]),
-    dict(id="D-HISTORY", layer="L2", name="历史 / 续播", summary="记录真实播放、续播秒数、跨端合并、历史页。合并策略已收口到 HistoryRepository（PC/Android 共用）。2026-12-18：换账号清本机旧历史（clearAccount + uid 变时 clearHistory + 清 histVerCache），防两账号历史混在一起。2026-12-19：clearHistory 还要清 progress_<seriesId>/pos_<vid>/lastPos（否则详情页 Store.progress 回落旧值显示「继续看第N集」）；Store.init 自愈清孤儿 progress_。2026-12-19：换账号总清 clearAccountScopedData（历史+收藏/点赞/追更/预约集合卡片+follow_badge/fb_+feed_blocked+DetailCache+listCache+UiMemo+FeedCache，PC 同口径）。", files=["HistoryStore.kt / PcHistoryStore.kt", "HistoryRepository.kt", "Api.historySync/reportProgress"]),
+    dict(id="D-HISTORY", layer="L2", name="历史 / 续播", summary="记录真实播放、续播秒数、跨端合并、历史页。合并策略已收口到 HistoryRepository（PC/Android 共用）。2026-12-18：换账号清本机旧历史（clearAccount + uid 变时 clearHistory + 清 histVerCache），防两账号历史混在一起。2026-12-19：clearHistory 还要清 progress_<seriesId>/pos_<vid>/lastPos（否则详情页 Store.progress 回落旧值显示「继续看第N集」）；Store.init 自愈清孤儿 progress_。Android 2.2.296：换账号总清 UiMemo/DetailCache/FreshHomeBootstrap 待接管任务，并删除旧书架卡片缓存与 feed-cache 文件。", files=["HistoryStore.kt / PcHistoryStore.kt", "HistoryRepository.kt", "Api.historySync/reportProgress"]),
     dict(id="D-ACCOUNT", layer="L2", name="账号 / 书架", summary="登录、配对、收藏、点赞、追更、预约、云端状态。", files=["Login.kt / PcLogin.kt", "Api.shelf/follow/reserve/like/pair"]),
     dict(id="D-SOCIAL", layer="L2", name="评论 / 弹幕", summary="单集评论、剧评、回复、点赞、弹幕拉取/发送/渲染。", files=["CommentsPanel.kt", "Danmaku.kt", "Player.kt 弹幕层"]),
     dict(id="D-SETTINGS", layer="L2", name="设置 / 缓存", summary="播放设置、服务配置、缓存清理、关于/更新入口。", files=["SettingsScreen.kt（PC/Android）", "Store / PcStore"]),
@@ -57,7 +57,7 @@ N = [
     dict(id="D-LOG", layer="L2", name="客户端日志", summary="本地日志、脱敏、上传到 /api/clientlog。", files=["ClientLog.kt", "LogUploader.kt"]),
 
     # L3 core
-    dict(id="C-API", layer="L3", name="API / 签名 / 缓存", summary="所有上游内容接口、服务器代取、取流、历史、书架、评论、弹幕、缓存。两份物理副本，修改必须同步。PC 1.2.172：`/api/playinfo` 某入口返回 5xx 时继续尝试其余入口，全部失败才快速结束，不再被主入口 502 卡死。", files=["android/core/src/main/kotlin/com/hongguotv/pad/Api.kt", "src/main/kotlin/com/hongguotv/pad/Api.kt"]),
+    dict(id="C-API", layer="L3", name="API / 签名 / 网络", summary="所有上游内容接口、服务器代取、取流、历史、书架、评论、弹幕。Android 2.2.296：共享 OkHttp 连接池与可中断调用；列表强制 refresh，只接受 cached=false 且 age=0；age 不满足改直连；剥离 relay 可能被旧热度污染的 rec_text，保留 rec_text_item；删除业务列表/相关/季/菜单/找剧筛选缓存。PC 副本本次未改（用户仅授权 Android TV 第一批）。", files=["android/core/src/main/kotlin/com/hongguotv/pad/Api.kt", "src/main/kotlin/com/hongguotv/pad/Api.kt"]),
     dict(id="C-SIGN", layer="L3", name="本机签名", summary="生成上游要求的签名头/设备头（Argus/Gorgon/Helios/AesV3）。", files=["LocalSign.kt", "sign/Argus.kt", "sign/Gorgon.kt", "sign/Helios.kt"]),
     dict(id="C-MODEL", layer="L3", name="模型 / 小缓存", summary="SeriesCard/SeriesDetail/Episode/PlayTier；详情 LRU 60；榜单元数据兜底。", files=["Models.kt", "DetailCache.kt", "RankMetaFallback.kt"]),
     dict(id="C-MEDIA", layer="L3", name="CENC 解密", summary="解析 MP4 样本表、派生内容密钥、AES-CTR 解密。PC/Android 逐字一致。", files=["MediaCrypto.kt"]),
@@ -74,7 +74,7 @@ N = [
     dict(id="X-AN-STORE", layer="L4", name="Android 本地库", summary="SharedPreferences：设置、账号、历史、书架、缓存清理。", files=["Store.kt", "ShelfStore.kt", "HistoryStore.kt", "hongguo_pad prefs"]),
     dict(id="X-AN-EXO", layer="L4", name="Android 播放引擎", summary="Media3 ExoPlayer 1.4.1 + 播放列表、硬解/软解、首帧、错误恢复。", files=["PlayerScreen.kt", "media3-exoplayer 1.4.1"]),
     dict(id="X-AN-GO", layer="L4", name="Android 本机取流", summary="gomobile Go 绑定，本机签名/取流兜底；LocalResolverProvider。", files=["DeviceResolver.kt", "libs/openhongguo.jar"]),
-    dict(id="X-AN-CACHE", layer="L4", name="Android 缓存/预载", summary="刷剧首屏磁盘缓存 24h；后 5 部只拉详情、最近 2 部完整预载（回档 2.2.203 口径）。", files=["FeedCache.kt", "FeedPreload.kt"]),
+    dict(id="X-AN-CACHE", layer="L4", name="Android 预载", summary="Android 2.2.296 删除刷剧磁盘缓存与所有业务卡片缓存；FeedPreload 只做当前刷剧会话的最近邻预载并现场取 fresh 详情，离开会话释放。", files=["FeedPreload.kt"]),
     dict(id="X-AN-UPD", layer="L4", name="Android 平台服务", summary="APK 清单/ABI 选择/下载/sha/安装、日志上传。", files=["Updater.kt", "LogUploader.kt", "UpdateProvider.kt"]),
     dict(id="X-BUILD", layer="L4", name="构建 / 签名 / 参数", summary="版本号、私有 -P 参数、flavor、ABI 拆分、MSI、签名。PC 的 BuildDefaults 生成任务每次强制重跑，避免 Gradle 将空配置误判 UP-TO-DATE；release.py 对私有 -P 参数日志脱敏。", files=["build.gradle.kts 两端", "tools/release.py"]),
 
@@ -110,9 +110,9 @@ N = [
     dict(id="P-SETTINGS", layer="L1", name="PC 设置页", summary="外观/播放(自动下一集/看完删除/最小化暂停/画面增强/连播预取集数/默认倍速)/磁盘清缓存/服务配置(取流/签名/token/历史基址/更新源/设备身份)/关于+检查更新。设置走 PcStore 可观察镜像，改完立即生效。", files=["SettingsScreen.kt:108 SettingsPage", "SettingsScreen.kt:400 ServiceField"]),
     dict(id="P-CREATOR", layer="L1", name="PC 演职员页", summary="演职员资料+作品列表；user_id 取真名，按 tab_type=11/29 双通道搜索兜底并过滤 0 集条目。", files=["CreatorPage.kt:63 CreatorScreen"]),
     # -- L1/L2 Android 补 --
-    dict(id="A-INIT", layer="L1", name="Android 启动/初始化/权限/生命周期", summary="Store.init、注入 App 全局态、FeedCache.init、LogUploader.start、后台 DeviceResolver.init(Go取流)、后台 Api.fetchFlags；冷启动先画 LaunchScreen 首帧再组 TvRoot{App()}；onStart/onStop→AppLifecycle(退后台暂停)；Android13+ 运行期请求 POST_NOTIFICATIONS + 建「追更提醒」渠道 + 调度 FollowNotifyWorker(12h/联网/KEEP)。", files=["MainActivity.kt", "FollowNotifyWorker.kt:schedule", "App.kt"]),
+    dict(id="A-INIT", layer="L1", name="Android 启动/初始化/权限/生命周期", summary="Store.init 清旧卡片/feed-cache；注入 App 全局态后在 setContent 前预发首页 fresh 请求；LogUploader.start、DeviceResolver.init(Go取流)；公告/flags/更新/历史合并/找剧预热等让路到首页首新鲜包之后；onStart/onStop→AppLifecycle(退后台暂停)；Android13+ 通知权限与 FollowNotifyWorker 12h 保持。", files=["MainActivity.kt", "FreshHomeBootstrap.kt", "FollowNotifyWorker.kt:schedule", "App.kt"]),
     dict(id="A-TV-FOCUS", layer="L1", name="TV 焦点体系 / 遥控器键位", summary="TvRoot 整屏单点焦点框(TvFocusFrame)；侧栏 NavRail 锁+1dp 焦点跳板+返回语义(压栈出栈/进板块回导航层/顶层再退出)；播放器 tvKeys/feedKeys/媒体键 KEYCODE_MEDIA_*/数字键快进；Pad 不锁、无焦点框、触屏优先。", files=["Theme.kt:TvRoot/TvFocusFrame", "App.kt:NavRail/BackHandler", "PlayerScreen.kt:tvKeys/feedKeys"]),
-    dict(id="A-MEMO", layer="L2", name="浏览状态记忆 UiMemo", summary="页面按需组合、切页销毁局部 state；UiMemo 单例保留刷剧现场(feedTab/cursor/cards/page/feedReturnKeep)、各列表滚动、首页/新剧/排行/历史/收藏/追更/预约的 tab·筛选·游标·已加载；RETURN_TTL_MS=5min 内返回不重拉。", files=["UiMemo.kt"]),
+    dict(id="A-MEMO", layer="L2", name="浏览状态记忆 UiMemo", summary="面板只保留用户所在位置：刷剧活跃会话(feedTab/cursor/cards/page/feedReturnKeep)、各列表滚动、页签/筛选/搜索词/日期/焦点锚点；不保存首页/榜单/新剧/日历/收藏/点赞/追更/预约/演职员的业务卡片或详情，返回必现拉。", files=["UiMemo.kt"]),
     dict(id="A-PLAY-SESSION", layer="L2", name="播放页状态分层", summary="UI 状态(PlayerUiState：控制条/浮层/提示/评论/输入) 与 单集会话(PlaybackSession：preparedIndex/tiers/curDef/duration/preparing/failed/attempt/switching) 分层；UI 只订阅状态。", files=["PlaybackSession.kt", "PlayerUiState.kt"]),
     dict(id="A-PLAY-SOURCE", layer="L2", name="选档 / 预取编排", summary="ReadyEpisode/buildReady/nextup：选档上限、拉头部+样本表+本地代理、按集号判重、N+1 未就绪即停(禁预排 N+2 防跳集)、dropReady 关代理；详情页预热前 2 集档位让服务端提前转码。", files=["PlaybackSourcePlanner.kt", "PlayerScreen.kt:buildReady"]),
     # -- L3 共享核心补（shared 单源）--
@@ -163,7 +163,7 @@ N = [
     dict(id="X-DOC-DISCIPLINE", layer="L7", name="文档与发版纪律", summary="【维护铁律】每次改动软件（任何模块/参数/流程）必须同步更新本树对应节点(改 build_tech_tree.py 的 NODES/EDGES 摘要)，随后重跑 docs/build_tech_tree.py + tools/check_tree.py，并 scp tech-tree.html 到 /srv/hgtv-update/，保证树永远等于最新真相。三处同步铁律：每次更新/修改/优化/发版，本机↔GitHub(commit+push)↔服务器必须同一份。另：AGENTS.md(发版纪律)、docs/TECH_TREE.md(权威清单·§9 版本基线·全量节点索引)、README、REMEDIATION_PLAN；改发版参数/版本须同步 §9。", files=["AGENTS.md", "docs/TECH_TREE.md"]),
     # ===== 公告/强更 2026-11-23（维护铁律：新增功能同步树）=====
     dict(id="P-NOTICE", layer="L1", name="PC 公告 / 强更", summary="PC 端公告横幅 + 强制更新弹窗：Main.kt 启动后台 NoticeCenter.load()→pick(BuildInfo.CODE, 平台 pc)，普通公告顶部横幅可关(✕)、强更全屏遮罩吞键盘/点击/滚轮不可关(url 非法给「知道了/打开官网」兜底)；侧栏显示未读公告数(PcStore.unreadNoticeCount)。NoticeUi.kt 提供 NoticeBanner/ForceUpdateDialog。", files=["NoticeUi.kt: NoticeBanner/ForceUpdateDialog", "Main.kt: NoticeCenter.load/pick + 未读徽标"]),
-    dict(id="A-NOTICE", layer="L1", name="Android 公告 / 强更", summary="TV/Pad 端公告横幅 + 强制更新：MainActivity 后台 NoticeCenter.load()，TvRoot 里层挂 NoticeLayer()(须在 TvRoot 内层以复用焦点框/LocalIndication，遥控器才看得到焦点)；普通公告顶部横幅可关(✕)、播放/沉浸时隐藏；强更全屏弹窗不可关；platform 按包名(TV/Pad)过滤。", files=["NoticeLayer.kt: NoticeLayer/NoticeGate", "MainActivity.kt: NoticeCenter.load + TvRoot 内挂 NoticeLayer"]),
+    dict(id="A-NOTICE", layer="L1", name="Android 公告 / 强更", summary="TV/Pad 端公告横幅 + 强制更新：首页首新鲜包提交后后台 NoticeCenter.load()，TvRoot 里层挂 NoticeLayer()；普通公告顶部可关、播放/沉浸隐藏，强更不可关，platform 按包名过滤。", files=["NoticeLayer.kt: NoticeLayer/NoticeGate", "App.kt: FreshHomeBootstrap.awaitFirstFresh + NoticeCenter.load", "MainActivity.kt: TvRoot 内挂 NoticeLayer"]),
     dict(id="D-NOTICE", layer="L2", name="公告 / 强更", summary="三端公告/强更领域编排：加载 C-NOTICE 公告清单，按 平台+客户端版本号+生效时间窗 挑选强更与普通横幅；强更不可关且不把按键漏给下层播放器，横幅可关(仅进程内 dismissed 不持久化)；无公告/拉取失败静默降级、不影响主流程。", files=["NoticeCenter.pick (共享)", "notice.json 数据源"]),
     dict(id="C-NOTICE", layer="L3", name="公告中心 NoticeCenter(单源)", summary="shared NoticeCenter：load() 多 base(playBases+historyBase) 依次 GET {base}/notice.json(带 X-Token、短超时、局域网更短)，解析 notices 按 id 去重；pick(curCode,platform) 按 mustUpdate/minCode/maxCode/startAt/endAt/platform 选强更与横幅，mustUpdate 一律不可关；拉取失败静默(lastError)，loaded 标志供 UI 等待。", files=["shared/src/main/kotlin/com/hongguotv/pad/Notice.kt"]),
     dict(id="V-BACKLOG", layer="L5", name="看板·待解决问题面板", summary="运行看板 admin.py 读 /var/lib/hgtv-sync/backlog.json，渲染「待解决问题」待办面板(未完成项清单，供内部跟踪)；只读，仅看板展示。", files=["admin.py: /api/admin/backlog(待办面板)", "/var/lib/hgtv-sync/backlog.json"]),
@@ -192,7 +192,7 @@ EDGES = [
     # Android UI
     ("A-SHELL","A-HOME","页面"), ("A-SHELL","A-FEED","页面"), ("A-SHELL","A-DETAIL","路由"),
     ("A-SHELL","A-PLAYER","路由"), ("A-SHELL","A-MISC","页面"), ("A-SHELL","A-LOGIN","路由"),
-    ("A-HOME","D-CATALOG","列表/推荐"), ("A-HOME","D-DETAIL","打开详情"), ("A-HOME","D-PLAY","继续看"),
+    ("A-HOME","D-CATALOG","列表/推荐"), ("A-HOME","D-DETAIL","打开详情"),
     ("A-FEED","D-CATALOG","换剧"), ("A-FEED","D-PLAY","连播"), ("A-FEED","X-AN-CACHE","预载"),
     ("A-DETAIL","D-DETAIL","详情"), ("A-DETAIL","D-PLAY","起播"),
     ("A-PLAYER","D-PLAY","播放"), ("A-PLAYER","D-HISTORY","进度"), ("A-PLAYER","D-SOCIAL","弹幕/评论"),
@@ -337,7 +337,7 @@ PLAN = [
        rollback="git revert 单个提交；不涉及数据迁移"),
   dict(phase="2", title="缓存/状态版本化", size="M", risk="中",
        why="后面要改历史字段和取流响应；如果缓存没有 schema 版本，旧结构会继续命中，表现成“代码改了线上还是旧的”。",
-       items=["relay/playinfo/streamsrv/tierCache/DetailCache/FeedCache/heat 的 key 加 schemaVersion",
+       items=["relay/playinfo/streamsrv/tierCache/DetailCache/heat 的 key 加 schemaVersion",
               "每层明确 TTL 和失效 owner；部署时 bump 版本或清对应层",
               "history/progress/room JSON 加 version 字段；写迁移脚本，保留一版旧 reader",
               "看板展示各层缓存命中率与版本分布"],
@@ -516,9 +516,9 @@ REVIEW = [
   dict(level="P1", title="播放器和 UI 是 god file", nodes=["P-PLAYER","A-PLAYER","A-CHROME","P-HOME","A-MISC"],
        why="PlayerScreen 1800+ 行、Player 2300+ 行、Main 3300+ 行、MiscScreens 3700+ 行；播放/预取/队列/历史/弹幕/评论/错误恢复全在一个节点。",
        fix="抽 PlaybackSession / PrefetchController / HistoryReporter / PlayerUiState；UI 只订阅状态。"),
-  dict(level="P1", title="缓存层太多且没有版本", nodes=["V-RELAY","V-PLAYINFO","R-STREAM","C-API","DetailCache","FeedCache","V-HEAT"],
-       why="至少 7 层缓存、TTL 各不相同；改字段/schema 后旧缓存仍可能命中；没有统一失效入口。",
-       fix="缓存 key 加 schema 版本；每层明确 TTL/失效 owner；改契约时 bump 版本并清对应层。"),
+   dict(level="P1", title="服务端缓存层多且缺少统一新鲜度语义", nodes=["V-RELAY","V-PLAYINFO","R-STREAM","C-API","DetailCache","X-AN-CACHE","V-HEAT"],
+       why="Android 业务列表缓存已删除并由 refresh/age/cached 硬门槛把关；服务端 relay、playinfo、streamsrv、heat/rankmeta 仍各有 TTL，改字段或语义后必须逐层验证。",
+       fix="服务端每层保留明确 TTL/失效 owner 与可绕过的 refresh；客户端只接受本次响应，relay 污染字段必须剥离或直连失败重试。"),
   dict(level="P1", title="更新/发布链碎片化", nodes=["X-BUILD","V-STATIC","D-UPDATE","S-WEB","I-SYSTEMD"],
        why="服务器 release.sh 与本机构建两套；PC/Android 两个版本源；manifest 手工生成；mirror_watchdog 还会改 url。",
        fix="一条发布流水线：版本号→构建→sha/ABI→manifest→官网→看板；禁止后置改 manifest。"),
@@ -710,7 +710,7 @@ aside{width:310px;flex:0 0 auto;border-right:1px solid var(--line);display:flex;
   <div class="brand"><b>开心果 · 架构世界树</b><span>改前查上下游 · 改后同步这棵树</span></div>
   <input id="q" placeholder="搜索节点 / ID / 文件…  （按 / 聚焦）">
   <div class="tabs"><button id="tabExplore" class="on">探索</button><button id="tabBoard">全景</button><button id="tabReview">评审</button><button id="tabRefactor">合并/拆分</button><button id="tabPlan">修复顺序</button></div>
-  <div class="meta"><span><b id="nCount">0</b> 节点</span><span><b id="eCount">0</b> 条边</span><span><b>PC 1.2.173</b> / <b>Android 2.2.295</b></span></div>
+  <div class="meta"><span><b id="nCount">0</b> 节点</span><span><b id="eCount">0</b> 条边</span><span><b>PC 1.2.173</b> / <b>Android 2.2.296</b></span></div>
 </header>
 <main>
   <aside>
