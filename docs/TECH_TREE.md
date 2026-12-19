@@ -3,7 +3,7 @@
 > **维护铁律**：每次改动软件（任何模块 / 参数 / 流程）都必须同步更新本树对应节点，并重跑 `docs/build_tech_tree.py` + `tools/check_tree.py` 并 scp `tech-tree.html` 到 `/srv/hgtv-update/`，保证这棵树永远等于最新、最准。**三处同步铁律：每一次更新/动作/修改/优化/发版后，本机工作区 ↔ GitHub（commit+push，HEAD==origin/main）↔ 服务器 /srv/hgtv-update（scp 后回读 sha256）必须是同一份。**
 
 > 基线：2026-12-19
-> PC 1.2.170 · Android 2.2.295（Pad/TV 同一套源码）· 服务端 8080(static/admin)/8082(api)/8081(dual)/9110/9118
+> PC 1.2.171 · Android 2.2.295（Pad/TV 同一套源码）· 服务端 8080(static/admin)/8082(api)/8081(dual)/9110/9118
 >
 > HTML 由 `docs/build_tech_tree.py` 生成；改完节点/边后运行它重新生成 `tech-tree.html`。
 > 修复顺序见 `docs/REMEDIATION_PLAN.md`，线上在运行看板「架构世界树 → 修复顺序」。
@@ -92,7 +92,7 @@
 | `P-HISTORY` | 历史页 | `LibraryScreens.kt` 的 `HistoryPage` | 本地/云端历史、筛选、管理、继续播 | `P-SHELL` | `D-HISTORY`, `D-ACCOUNT` |
 | `P-LIBRARY` | 追更/预约/我的 | `LibraryScreens.kt` 的 `FollowsPage`、`ReservePage`、`MinePage` | 追更提醒、预约、收藏/点赞入口、账号同步码 | `P-SHELL` | `D-ACCOUNT` |
 | `P-DETAIL` | 详情页 | `DetailScreen.kt` | 详情、选集、季、剧评、相关推荐、继续看 | `P-HOME` 等 | `D-DETAIL`, `D-PLAY` |
-| `P-PLAYER` | PC 播放器 | `Player.kt` | 起播、切集、清晰度、画面增强开关、倍速、队列、预取、看门狗、历史、弹幕、评论 | `P-DETAIL`, `P-HISTORY` | `D-PLAY`, `D-HISTORY`, `D-SOCIAL`, `X-PC-ENGINE` |
+| `P-PLAYER` | PC 播放器 | `Player.kt` | 起播、切集、清晰度、画面增强开关、倍速、队列、预取、看门狗、历史、弹幕、评论；1.2.171 起把舞台物理尺寸防抖传给引擎按窗口直出 | `P-DETAIL`, `P-HISTORY` | `D-PLAY`, `D-HISTORY`, `D-SOCIAL`, `X-PC-ENGINE` |
 | `P-FEED` | PC 刷剧 | `FeedPlayerScreen.kt` 的 `FeedPlayerPage`，`Player.kt` 的 embedded 模式 | 整屏连播、换剧、预览不记历史 | `P-SHELL` | `D-CATALOG`, `D-PLAY` |
 | `P-LOGIN` | PC 登录/配对 | `PcLogin.kt`, `PcLoginScreen.kt` | 短信 MFA、账号 cookies、匹配码同步 | `P-SHELL`, `P-LIBRARY` | `D-ACCOUNT`, `C-API` |
 | `P-DONATE` | 打赏浮层 | `Donate.kt` | 展示打赏码，不接支付 SDK | `P-SHELL` | `C-UI`（码资源） |
@@ -142,7 +142,8 @@
 | ID | 节点 | 关键文件 | 职责 | 上游 | 下游 |
 |---|---|---|---|---|---|
 | `X-PC-STORE` | PC 本地库 | `PcStore.kt`, `PcHistoryStore.kt`, `PcNoticeStore.kt` | 设置（含画面增强开关）、账号、历史、追更通知、收藏/点赞/追更/预约、缓存统计 | `D-HISTORY`, `D-ACCOUNT`, `D-SETTINGS` | `%APPDATA%/KaixinguoPC` |
-| `X-PC-ENGINE` | PC 播放引擎 | `VideoEngine.kt` | 启动/控制 ffmpeg 进程、探测、seek、音量、倍速、暂停；画面增强=1920×1080 边界内最多 2 倍 Lanczos + 仅亮度 CAS 0.55，播放中按当前位置重启本机进程 | `P-PLAYER` | 本机 `ffmpeg` |
+| `X-PC-ENGINE` | PC 播放引擎 | `VideoEngine.kt` | 启动/控制 ffmpeg 进程、探测、seek、音量、倍速、暂停；接收舞台尺寸直出（最高长边 2560），非阻塞 GPU 预热/运行期失败或卡死自动回退 CPU，旧播放代不污染新队列 | `P-PLAYER` | `X-PC-ENHANCER`, 本机 `ffmpeg` |
+| `X-PC-ENHANCER` | PC 画面增强 | `VideoEnhancer.kt`, `anime4k_chain_m.glsl` | GPU `libplacebo` EWA Lanczos sharp/anti-ringing/deband + Anime4K De-Ring/Clamp/Restore CNN M/Upscale CNN x2 M + CAS 0.8 + USM 0.3；有效帧率≤30.5 走 GPU，高倍速回退 CPU，>45fps 长边降到 1920；不改服务端码流与源片画风 | `X-PC-ENGINE` | 本机 `ffmpeg` / GPU |
 | `X-PC-PREFETCH` | PC 预取 | `PlaybackPrefetch.kt` | 预热下一集直链/头部/代理，最多按设置 N 集 | `P-PLAYER` | `C-API`, `C-PROXY` |
 | `X-PC-UPD` | PC 平台服务 | `Updater.kt`, `ClientLog.kt`, `Resolver.kt` | MSI 更新、日志上传、ffmpeg 路径解析 | `D-UPDATE`, `D-LOG` | `V-STATIC`, `V-SERVE` |
 | `X-AN-STORE` | Android 本地库 | `Store.kt`, `ShelfStore.kt`, `HistoryStore.kt` | SharedPreferences：设置、账号、历史、书架、缓存清理 | `D-HISTORY`, `D-ACCOUNT`, `D-SETTINGS` | `hongguo_pad` prefs |
@@ -550,7 +551,7 @@ flowchart LR
 7. `C-PROXY`/`C-MEDIA`：代理、Range、短读、CENC。
 8. `X-AN-EXO`/`X-PC-ENGINE`：解码器、事件、错误。
 9. `D-HISTORY`：切集/续播/进度。
-10. 验证：正常集 + VVC 集 + 兼容接口 + 转码 + 证书/404 + 预取 + 无缝 + 历史 + 画面增强开/关、暂停切换、切集保持、1080p 性能。
+10. 验证：正常集 + VVC 集 + 兼容接口 + 转码 + 证书/404 + 预取 + 无缝 + 历史 + 画面增强开/关、暂停切换、切集/缩放保持、660kbps 风格的 GPU/CPU/高倍速和失败回退性能。
 
 ### 6.2 改首页/详情/榜单
 
@@ -643,7 +644,7 @@ flowchart LR
 
 ## 9. 版本基线
 
-- PC：`1.2.170`（`build.gradle.kts` 的 `pcVersion`）
+- PC：`1.2.171`（`build.gradle.kts` 的 `pcVersion`）
 - Android：`2.2.295`（`android/pad/build.gradle.kts` 的 `versionCode=415`）
 - 服务端：`hgtv-update`（8080）、`dual-server`（8081）、`streamsrv`（9110）、`oroplay`（9118）
 - 公网：小请求走樱花 `dl.fabao.xin:44468`；转码大文件走 CF `tc.fabao.xin`；官网/看板 `hgtv.fabao.xin` / `kxg.fabao.xin`（frp-bar 自签已关、cpolar 已删）
@@ -668,7 +669,7 @@ flowchart LR
 | L1 | `P-HISTORY` | PC 历史页 | 本地/云端历史、筛选、管理、继续播。 |
 | L1 | `P-LIBRARY` | PC 追更/预约/我的 | 追更提醒、预约、收藏/点赞入口、账号同步码。 |
 | L1 | `P-DETAIL` | PC 详情页 | 详情、选集、季、剧评、相关推荐、继续看。 |
-| L1 | `P-PLAYER` | PC 播放器 | 起播、切集、清晰度、倍速、队列、预取、看门狗、历史、弹幕、评论。**独立全屏播放页(进入播放隐藏「刷剧」侧栏)**；顶栏=返回/剧名·集数/详情·选集；底部控制条 播放/倍速/清晰度/选集/音量/全屏；Esc 退出播放。2026-12-19：清晰度按钮打开「画面增强」开关（默认关闭，漫剧/模糊片源可实时开/关并记住；不改档位与取流）。 |
+| L1 | `P-PLAYER` | PC 播放器 | 起播、切集、清晰度、倍速、队列、预取、看门狗、历史、弹幕、评论。**独立全屏播放页(进入播放隐藏「刷剧」侧栏)**；顶栏=返回/剧名·集数/详情·选集；底部控制条 播放/倍速/清晰度/选集/音量/全屏；Esc 退出播放。2026-12-19（1.2.171）：清晰度菜单可实时开关 GPU 画面增强，舞台尺寸防抖后传给引擎按最终显示尺寸直出；暂停时只记状态，恢复/起播生效。 |
 | L1 | `P-FEED` | PC 刷剧 | 整屏连播、换剧、预览不记历史；**后 5 部第一集真实流预取（warmFeed），进页即预拉下一页**。 |
 | L1 | `P-LOGIN` | PC 登录/配对 | 短信 MFA、账号 cookies、匹配码同步。 |
 | L1 | `P-DONATE` | PC 打赏浮层 | 展示打赏码，不接支付 SDK。 |
@@ -698,7 +699,8 @@ flowchart LR
 | L3 | `C-STATE` | 全局契约 | loggedIn、cookies、maxHeight、playBases、historyBase、设备身份、历史接口。 |
 | L3 | `C-UI` | 主题 / 组件 | 颜色、字体、卡片、按钮、焦点、布局口径。 |
 | L4 | `X-PC-STORE` | PC 本地库 | 设置（含画面增强开关）、账号、历史、收藏/点赞/追更/预约、缓存统计。 |
-| L4 | `X-PC-ENGINE` | PC 播放引擎 | 启动/控制 ffmpeg 进程、探测、seek、音量、倍速、暂停。2026-12-18：原 rawvideo 管道 1080 只 11 帧/秒→卡（1.2.165 事故）→ 改 MJPEG 压缩帧管道（1080 141KB/帧，78 帧/秒）+ 输出上限 720→1080（1.2.167）；清晰度标签显示真实像素+码率。2026-12-19：画面增强=1920×1080 边界内最多 2 倍 Lanczos 放大 + 仅亮度 CAS 0.55；默认关闭，播放中切换从当前位置重启本机 ffmpeg、暂停只记状态；超宽源不缩小、不改服务端转码。 |
+| L4 | `X-PC-ENGINE` | PC 播放引擎 | 启动/控制 ffmpeg 进程、探测、seek、音量、倍速、暂停。2026-12-18：原 rawvideo 管道 1080 只 11 帧/秒→卡（1.2.165 事故）→ 改 MJPEG 压缩帧管道 + 输出上限 720→1080（1.2.167）。2026-12-19（1.2.171）：接收播放器舞台尺寸，按最终显示尺寸直出（最高长边 2560）；GPU 计划由 X-PC-ENHANCER 生成，探测不阻塞起播，运行期失败/首帧超时/2 秒不吐帧自动回退 CPU，旧播放代不污染新队列。 |
+| L4 | `X-PC-ENHANCER` | PC 画面增强 | 按窗口物理尺寸生成增强帧，优先 GPU：libplacebo EWA Lanczos sharp + anti-ringing + deband，叠加 Anime4K v4 De-Ring/Clamp/Restore CNN M / v3.2 Upscale CNN x2 M，再做亮度 CAS 0.8 与轻量 USM 0.3；GPU 仅用于有效帧率≤30.5，高倍速回退 CPU 直出，>45fps 将长边预算降到 1920。后台预热、失败作废缓存并回退；不修改服务端码流，也不承诺恢复原片不存在的细节或改变画风。 |
 | L4 | `X-PC-PREFETCH` | PC 预取 | 预热下一集直链/头部/代理，最多按设置 N 集；**刷剧 warmFeed 预载其他剧第一集**。 |
 | L4 | `X-PC-UPD` | PC 平台服务 | MSI 更新、日志上传、ffmpeg 路径解析。 |
 | L4 | `X-AN-STORE` | Android 本地库 | SharedPreferences：设置、账号、历史、书架、缓存清理。 |

@@ -140,11 +140,11 @@ internal fun SettingsPage() {
                     Spacer(Modifier.height(10.dp))
                     SettingToggle("最小化时自动暂停", PcStore.pauseOnMinimize) { PcStore.pauseOnMinimize = it }
                     Spacer(Modifier.height(10.dp))
-                    SettingToggle("画面增强（漫剧 / 模糊片源）", PcStore.imageEnhancementEnabled) {
+                    SettingToggle("画面增强（GPU 修复 / 模糊片源）", PcStore.imageEnhancementEnabled) {
                         PcStore.imageEnhancementEnabled = it
                     }
                     Text(
-                        "实时锐化轮廓并最多放大到 1080p；会增加电脑负载，播放器中也可随时切换。",
+                        "Anime4K 修复/放大 + 去色带 + CAS/轻量锐化，按窗口尺寸直出；低码率、压缩发虚的动画/漫剧更明显，高码率且本身锐利的片源效果有限，GPU 异常自动回退 CPU。",
                         color = Palette.faint,
                         fontSize = 12.sp,
                     )

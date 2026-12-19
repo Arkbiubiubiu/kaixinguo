@@ -66,6 +66,17 @@ class VideoEngine(private val sourceUrl: String) {
     private var audioProc: Process? = null
     private var audioLine: SourceDataLine? = null
     private var audioThread: Thread? = null
+    @Volatile
+    private var activeVideoSeq = -1L
+    @Volatile
+    private var activeVideoGpu = false
+    private val gpuFallbackSeq = java.util.concurrent.atomic.AtomicLong(Long.MIN_VALUE)
+    private val enhancementCmd = java.util.concurrent.atomic.AtomicLong(0L)
+    @Volatile
+    private var forceCpuEnhancement = false
+    @Volatile
+    private var released = false
+    private val lifecycleLock = Any()
 
     private var baseMs = 0L
     private var baseNanos = 0L
@@ -82,6 +93,7 @@ class VideoEngine(private val sourceUrl: String) {
         private set
 
     private var lastClockMs = 0L
+    private var lastPaintedMediaMs = 0L
 
     /** 起播代号：每次 start() 自增。playFrom 只在代号仍是最新时才允许走到 startAudio。 */
     private val playSeq = java.util.concurrent.atomic.AtomicLong(0L)
@@ -112,13 +124,21 @@ class VideoEngine(private val sourceUrl: String) {
     private var volume = 1f
     private var speed = 1f
 
-    /** 画面增强：Lanczos 放大 + CAS 自适应锐化；只在用户明确开启时增加负载 */
+    /** 画面增强：GPU Anime4K 修复/放大 + CAS/USM，显示尺寸直出；只在用户明确开启时增加负载 */
     @Volatile
     private var imageEnhancementEnabled = false
 
     // 2026-12-18：换 MJPEG 管道后把输出上限从 720 提到 1080（原 720 上限是 rawvideo 管道撑不住的历史遗留）。
+    @Volatile
     private var outHeight = 1080
+    @Volatile
     private var outWidth = 1920
+
+    /** 最终视频舞台尺寸（像素）；由 Player 的 onSizeChanged 传入，增强时按它直出。 */
+    @Volatile
+    private var displayWidth = 0
+    @Volatile
+    private var displayHeight = 0
 
     // 16 帧缓冲（约 0.6s）吸收短时网络/解码抖动；原来 6 帧偏小，抖一下就见底卡顿
     private val queue = ArrayBlockingQueue<TimedFrame>(16)
@@ -180,27 +200,21 @@ class VideoEngine(private val sourceUrl: String) {
 
         val srcH = size.second.coerceAtLeast(2)
         val srcW = size.first.coerceAtLeast(2)
-        applyOutputSize(srcW, srcH)
+        applyOutputSize(srcW, srcH, fps)
 
         val result = Info(srcW, srcH, fps.coerceIn(1.0, 60.0), hasAudio, duration)
         info = result
         return result
     }
 
-    /**
-     * 普通播放保持现有尺寸算法；画面增强时在 1920×1080 边界内、最多 2 倍源尺寸，
-     * 用 Lanczos 给低清漫剧补显示像素。原本已超过边界宽度的超宽源保持原尺寸，不反向缩水。
-     */
-    private fun applyOutputSize(srcW: Int, srcH: Int) {
-        val baseH = minOf(1080, srcH)
-        val targetH = if (imageEnhancementEnabled) {
-            val scale = minOf(2.0, 1920.0 / srcW, 1080.0 / srcH)
-            maxOf(baseH, (srcH * scale).toInt())
-        } else {
-            baseH
-        }
-        outHeight = targetH
-        outWidth = (srcW.toDouble() * outHeight / srcH).toInt().let { it - (it % 2) }
+    /** 普通播放保持旧口径；增强后直接按播放器舞台尺寸输出，避免 Skia 再放大把锐度抹软。 */
+    private fun applyOutputSize(srcW: Int, srcH: Int, fps: Double) {
+        val effectiveFps = fps.coerceAtLeast(1.0) * speed.coerceAtLeast(0.5f)
+        val size = VideoEnhancer.outputSize(
+            srcW, srcH, displayWidth, displayHeight, imageEnhancementEnabled, effectiveFps,
+        )
+        outWidth = size.width
+        outHeight = size.height
     }
 
     // ---------------- 控制 ----------------
@@ -213,42 +227,52 @@ class VideoEngine(private val sourceUrl: String) {
     }
 
     fun start(atMs: Long = 0L) {
-        userIntendsPlay = true
-        // 每次起播发一个「代号」(只认最后一次)：连续两次 seek 会各起一路 playFrom，
-        // 两路都走到 startAudio → 两条声卡线同时响 = 一个画面两个声音（12-17 17:25 事故）。
-        val seq = playSeq.incrementAndGet()
+        val seq = synchronized(lifecycleLock) {
+            if (released) return
+            userIntendsPlay = true
+            // 每次起播发一个「代号」(只认最后一次)：连续两次 seek 会各起一路 playFrom，
+            // 两路都走到 startAudio → 两条声卡线同时响 = 一个画面两个声音（12-17 17:25 事故）。
+            playSeq.incrementAndGet()
+        }
         scope.launch { playFrom(atMs.coerceAtLeast(0L), seq) }
     }
 
     private suspend fun playFrom(atMs: Long, seq: Long) {
-        if (seq != playSeq.get()) return          // 已被更新的一次起播取代 → 本次直接作废
-        stopProcesses()
-        stopping = false
-        baseMs = atMs
-        baseNanos = System.nanoTime()
-        positionMs = atMs
-        pausedAtMs = atMs
-        // 时钟状态随本次起播重置：lastClockMs 归位到 atMs（否则从大往小 seek 会被旧的钳制值顶住），
-        // 停住检测的「上次看到的值」也清掉重新计。
-        lastClockMs = atMs
-        lastClockSeen = -1L
-        lastClockMoveNanos = System.nanoTime()
-        // 先不起「在播」：等视频首帧到了再放行，否则声音先走、时钟先跑，
-        // 迟到的视频帧会被 pumpLoop 整段丢掉（画面定住、声音正常）。
-        playing = false
-        queue.clear()
-        firstPainted = false
+        val started = synchronized(lifecycleLock) {
+            if (released || seq != playSeq.get()) return@synchronized false
+            stopProcesses()
+            if (released || seq != playSeq.get()) return@synchronized false
+            stopping = false
+            baseMs = atMs
+            baseNanos = System.nanoTime()
+            positionMs = atMs
+            pausedAtMs = atMs
+            // 时钟状态随本次起播重置：lastClockMs 归位到 atMs（否则从大往小 seek 会被旧的钳制值顶住），
+            // 停住检测的「上次看到的值」也清掉重新计。
+            lastClockMs = atMs
+            lastPaintedMediaMs = atMs
+            lastClockSeen = -1L
+            lastClockMoveNanos = System.nanoTime()
+            // 先不起「在播」：等视频首帧到了再放行，否则声音先走、时钟先跑，
+            // 迟到的视频帧会被 pumpLoop 整段丢掉（画面定住、声音正常）。
+            playing = false
+            queue.clear()
+            firstPainted = false
 
-        val i = info ?: return
-        if (!::bitmap.isInitialized) {
-            bitmap = Bitmap().apply {
-                allocPixels(ImageInfo(outWidth, outHeight, ColorType.BGRA_8888, ColorAlphaType.OPAQUE))
+            val i = info ?: return@synchronized false
+            if (!::bitmap.isInitialized) {
+                bitmap = Bitmap().apply {
+                    allocPixels(ImageInfo(outWidth, outHeight, ColorType.BGRA_8888, ColorAlphaType.OPAQUE))
+                }
             }
+            if (!startVideo(atMs, i, seq)) return@synchronized false
+            val proc = videoProc ?: return@synchronized false
+            pumpJob?.cancel()
+            pumpJob = scope.launch { pumpLoop(seq) }
+            scope.launch { readFrames(i, seq, proc, activeVideoGpu && activeVideoSeq == seq) }
+            true
         }
-        startVideo(atMs, i)
-        pumpJob?.cancel()
-        pumpJob = scope.launch { pumpLoop() }
-        scope.launch { readFrames(i) }
+        if (!started) return
 
         // 等首帧（最多 20 秒）：冷启动首个视频解码可能 ~10s；20s 有界，超时仍退化为「只有声音」，防空视频卡死。
         val t0 = System.currentTimeMillis()
@@ -259,24 +283,35 @@ class VideoEngine(private val sourceUrl: String) {
         ) {
             kotlinx.coroutines.delay(20)
         }
-        if (stopping) return
-        // 关键闸门：等首帧这段时间里若又来了新的 seek/起播（代号变了），这次 playFrom 必须作废——
-        // 不设这道闸，两路 playFrom 都会走到 startAudio → 两条声卡线同时响（一个画面两个声音）。
-        if (seq != playSeq.get()) return
-        println("[player] 首帧等待 ${System.currentTimeMillis() - t0}ms（队列 ${queue.size}）")
-        // 视频和声音从同一时刻起步：baseNanos 重置，声轨时钟也从 0 开始
-        baseNanos = System.nanoTime()
-        playing = true
-        startAudio(atMs)
+        if (queue.isEmpty() && !stopping && seq == playSeq.get() &&
+            activeVideoSeq == seq && activeVideoGpu
+        ) {
+            val reason = if (System.currentTimeMillis() >= deadline) "GPU 首帧等待超时" else "GPU 首帧前异常结束"
+            fallbackFromGpu(seq, videoProc, reason, invalidateGpu = false)
+            return
+        }
+
+        synchronized(lifecycleLock) {
+            // 关键闸门：等首帧这段时间里若又来了新的 seek/起播（代号变了），这次 playFrom 必须作废——
+            // 不设这道闸，两路 playFrom 都会走到 startAudio → 两条声卡线同时响（一个画面两个声音）。
+            if (released || stopping || seq != playSeq.get()) return
+            println("[player] 首帧等待 ${System.currentTimeMillis() - t0}ms（队列 ${queue.size}）")
+            // 视频和声音从同一时刻起步：baseNanos 重置，声轨时钟也从 0 开始
+            baseNanos = System.nanoTime()
+            playing = true
+            startAudio(atMs)
+        }
     }
 
     fun pause() {
-        userIntendsPlay = false
-        if (!playing) return
-        pausedAtMs = positionMs
-        playing = false
-        stopping = true
-        stopProcesses()
+        synchronized(lifecycleLock) {
+            userIntendsPlay = false
+            if (!playing) return
+            pausedAtMs = positionMs
+            playing = false
+            stopping = true
+            stopProcesses()
+        }
     }
 
     fun resume() {
@@ -285,17 +320,19 @@ class VideoEngine(private val sourceUrl: String) {
     }
 
     fun seekTo(ms: Long) {
-        val target = ms.coerceIn(0L, maxOf(0L, (info?.durationMs ?: 0L) - 500))
-        // 用“意图”而非瞬时 playing 判断，避免首帧门控窗口内快进被误判成暂停。
-        val wasPlaying = userIntendsPlay
-        val playingBefore = playing
-        stopping = true
-        stopProcesses()
-        pausedAtMs = target
-        positionMs = target
-        playing = false
-        tracePlay("SEEK target=$target intendsPlay=$wasPlaying playingBefore=$playingBefore resume=$wasPlaying")
-        if (wasPlaying) start(target) else frame = frame
+        synchronized(lifecycleLock) {
+            val target = ms.coerceIn(0L, maxOf(0L, (info?.durationMs ?: 0L) - 500))
+            // 用“意图”而非瞬时 playing 判断，避免首帧门控窗口内快进被误判成暂停。
+            val wasPlaying = userIntendsPlay
+            val playingBefore = playing
+            stopping = true
+            stopProcesses()
+            pausedAtMs = target
+            positionMs = target
+            playing = false
+            tracePlay("SEEK target=$target intendsPlay=$wasPlaying playingBefore=$playingBefore resume=$wasPlaying")
+            if (wasPlaying) start(target) else frame = frame
+        }
     }
 
     fun setVolume(v: Float) {
@@ -304,12 +341,36 @@ class VideoEngine(private val sourceUrl: String) {
     }
 
     fun setSpeed(s: Float) {
-        speed = s.coerceIn(0.5f, 2f)
-        if (playing) {
-            val at = positionMs
-            stopping = true
-            stopProcesses()
-            start(at)
+        synchronized(lifecycleLock) {
+            speed = s.coerceIn(0.5f, 2f)
+            info?.let { applyOutputSize(it.width, it.height, it.fps) }
+            if (playing) {
+                val at = positionMs
+                stopping = true
+                stopProcesses()
+                start(at)
+            }
+        }
+    }
+
+    /**
+     * 窗口/全屏尺寸变化时更新增强输出目标。防抖由 Player 负责；这里只在增强开启
+     * 且输出像素尺寸真的变化时，从当前位置重启本机管线。
+     */
+    fun setDisplaySize(width: Int, height: Int) {
+        synchronized(lifecycleLock) {
+            val w = width.coerceAtLeast(0)
+            val h = height.coerceAtLeast(0)
+            if (displayWidth == w && displayHeight == h) return
+            displayWidth = w
+            displayHeight = h
+            if (!imageEnhancementEnabled) return
+            val i = info ?: return
+            val oldW = outWidth
+            val oldH = outHeight
+            applyOutputSize(i.width, i.height, i.fps)
+            if (outWidth == oldW && outHeight == oldH) return
+            restartAtCurrentPosition()
         }
     }
 
@@ -318,25 +379,68 @@ class VideoEngine(private val sourceUrl: String) {
      * 暂停时只记下状态，恢复播放时自然生效；首帧等待期间切换也按最新设置重来。
      */
     fun setImageEnhancement(enabled: Boolean) {
-        if (imageEnhancementEnabled == enabled) return
-        val at = positionMs.coerceAtLeast(0L)
-        imageEnhancementEnabled = enabled
-        info?.let { applyOutputSize(it.width, it.height) }
-        // 只有正在出帧或首帧等待中的视频进程才需要重启；播完/已暂停时只记状态。
-        if (videoProc?.isAlive != true || (!playing && firstPainted)) return
-        stopping = true
-        stopProcesses()
-        pausedAtMs = at
-        positionMs = at
-        playing = false
-        start(at)
+        synchronized(lifecycleLock) {
+            if (imageEnhancementEnabled == enabled) return
+            val command = enhancementCmd.incrementAndGet()
+            val at = positionMs.coerceAtLeast(0L)
+            imageEnhancementEnabled = enabled
+            if (enabled) forceCpuEnhancement = false
+            info?.let { applyOutputSize(it.width, it.height, it.fps) }
+            if (enabled) warmUpEnhancer(command)
+            restartAtCurrentPosition(at)
+        }
+    }
+
+    private fun warmUpEnhancer(command: Long) {
+        VideoEnhancer.warmUp(Ffmpeg.binary()) {
+            scope.launch {
+                synchronized(lifecycleLock) {
+                    if (released || !imageEnhancementEnabled || command != enhancementCmd.get()) return@launch
+                    val i = info ?: return@launch
+                    val seq = playSeq.get()
+                    if (activeVideoSeq != seq || activeVideoGpu || videoProc?.isAlive != true) return@launch
+                    val plan = VideoEnhancer.plan(
+                        i.width,
+                        i.height,
+                        displayWidth,
+                        displayHeight,
+                        true,
+                        i.fps,
+                        speed,
+                        allowGpu = !forceCpuEnhancement,
+                    )
+                    if (plan.gpu) restartAtCurrentPosition()
+                }
+            }
+        }
+    }
+
+    private fun restartAtCurrentPosition(
+        atMs: Long = positionMs.coerceAtLeast(0L),
+        force: Boolean = false,
+    ) {
+        synchronized(lifecycleLock) {
+            if (released) return
+            // 只有正在出帧或首帧等待中的视频进程才需要重启；播完/已暂停时只记状态。
+            if (!force && (videoProc?.isAlive != true || (!playing && firstPainted))) return
+            val at = atMs.coerceAtLeast(0L)
+            stopping = true
+            stopProcesses()
+            pausedAtMs = at
+            positionMs = at
+            playing = false
+            start(at)
+        }
     }
 
     fun release() {
-        userIntendsPlay = false
-        stopping = true
-        stopProcesses()
-        scope.cancel()
+        synchronized(lifecycleLock) {
+            released = true
+            userIntendsPlay = false
+            stopping = true
+            stopProcesses()
+            scope.cancel()
+        }
     }
 
     // ---------------- 时钟 / 帧 ----------------
@@ -382,8 +486,8 @@ class VideoEngine(private val sourceUrl: String) {
      */
     fun playbackElapsedMs(): Long = baseMs + (System.nanoTime() - baseNanos) / 1_000_000L
 
-    private suspend fun pumpLoop() {
-        while (true) {
+    private suspend fun pumpLoop(seq: Long) {
+        while (!stopping && seq == playSeq.get()) {
             if (playing) {
                 if (!firstPainted) {
                     // 首帧门控兜底：还没画出第一帧时，不按“落后”丢帧——只要有帧就取最新一帧画出来，
@@ -396,16 +500,18 @@ class VideoEngine(private val sourceUrl: String) {
                     val f = newest
                     if (f != null) {
                         positionMs = f.atMs
-                        paint(f.bytes)
+                        paint(f.bytes, seq)
+                        lastPaintedMediaMs = f.atMs
                         firstPainted = true
                     }
                     // 兜底：某集始终产不出任何帧（坏视频轨/解码失败）且解码进程已结束，
                     // 也要触发播完/自动连播，别因为 firstPainted 永远 false 而卡住不动。
                     if (!stopping && queue.isEmpty() && videoProc?.isAlive == false) {
-                        lastEndExitCode = runCatching { videoProc?.exitValue() }.getOrNull() ?: -999
-                        playing = false
-                        onEnded?.invoke()
-                        return
+                        if (finishOrFallback(seq)) {
+                            playing = false
+                            onEnded?.invoke()
+                            return
+                        }
                     }
                 } else {
                     val now = clockMs()
@@ -420,14 +526,22 @@ class VideoEngine(private val sourceUrl: String) {
                         lastDue = head
                     }
                     if (lastDue != null) {
-                        paint(lastDue.bytes)
+                        paint(lastDue.bytes, seq)
+                        lastPaintedMediaMs = lastDue.atMs
+                    } else if (activeVideoSeq == seq && activeVideoGpu &&
+                        queue.isEmpty() && videoProc?.isAlive == true &&
+                        now - lastPaintedMediaMs > 2_000L
+                    ) {
+                        fallbackFromGpu(seq, videoProc, "GPU 超过 2 秒未出新帧", invalidateGpu = false)
+                        return
                     } else if (queue.isEmpty() && videoProc?.isAlive == false) {
                         // 解码进程结束且队列空 → 播完
                         if (!stopping) {
-                            lastEndExitCode = runCatching { videoProc?.exitValue() }.getOrNull() ?: -999
-                            playing = false
-                            onEnded?.invoke()
-                            return
+                            if (finishOrFallback(seq)) {
+                                playing = false
+                                onEnded?.invoke()
+                                return
+                            }
                         }
                     }
                 }
@@ -445,50 +559,76 @@ class VideoEngine(private val sourceUrl: String) {
      * 画一帧（bytes 现在是一张 MJPEG 压缩图，Skia 直接解码）。
      * 2026-12-18：管道传 rawvideo 太慢 → 改传 MJPEG 压缩帧，这里 makeFromEncoded 解码。
      */
-    private fun paint(jpeg: ByteArray) {
+    private fun paint(jpeg: ByteArray, seq: Long) {
         runCatching {
-            frame = Image.makeFromEncoded(jpeg).toComposeImageBitmap()
-            painted++
+            val decoded = Image.makeFromEncoded(jpeg).toComposeImageBitmap()
+            synchronized(lifecycleLock) {
+                if (!stopping && seq == playSeq.get()) {
+                    frame = decoded
+                    painted++
+                }
+            }
         }.onFailure { println("[player] 画帧失败: $it") }
     }
 
     // ---------------- 视频进程 ----------------
 
-    private fun startVideo(atMs: Long, i: Info) {
-        val exe = Ffmpeg.binary() ?: return
-        val videoFilter = if (imageEnhancementEnabled) {
-            // CAS 只增强亮度平面：轮廓更清楚，避免彩色描边/色边；也少了约四成滤镜开销。
-            "scale=$outWidth:$outHeight:flags=lanczos+accurate_rnd+full_chroma_int," +
-                "cas=strength=0.55:planes=1"
-        } else {
-            "scale=$outWidth:$outHeight"
-        }
+    private fun startVideo(atMs: Long, i: Info, seq: Long): Boolean {
+        val exe = Ffmpeg.binary() ?: return false
+        val plan = VideoEnhancer.plan(
+            i.width,
+            i.height,
+            displayWidth,
+            displayHeight,
+            imageEnhancementEnabled,
+            i.fps,
+            speed,
+            allowGpu = !forceCpuEnhancement,
+        )
         val cmd = listOf(
             exe.absolutePath, "-hide_banner", "-loglevel", "error",
             "-hwaccel", "d3d11va",
             "-ss", "%.3f".format(atMs / 1000.0),
             "-i", sourceUrl,
             "-an",
-            "-vf", videoFilter,
+            "-vf", plan.filter,
             // 2026-12-18：不再 -f rawvideo -pix_fmt bgra（8.3MB/帧 管道只送得动 11 帧/秒），
             // 改让 ffmpeg 出 MJPEG 压缩帧（q:v 1 最高质量，一帧 141KB），Skia 端 makeFromEncoded 解码。
             "-c:v", "mjpeg", "-q:v", "1",
             "-f", "image2pipe",
             "pipe:1",
         )
-        videoProc = runCatching {
+        if (released || stopping || seq != playSeq.get()) return false
+        val proc = runCatching {
             ProcessBuilder(cmd)
+                .apply { plan.workDir?.let { directory(it) } }
                 .redirectError(ProcessBuilder.Redirect.DISCARD)
                 .start()
-        }.getOrNull()
+        }.getOrNull() ?: return false
+        videoProc = proc
+        activeVideoSeq = seq
+        activeVideoGpu = plan.gpu
+        if (released || stopping || seq != playSeq.get()) {
+            if (videoProc === proc) {
+                videoProc = null
+                activeVideoSeq = -1L
+                activeVideoGpu = false
+            }
+            runCatching { proc.destroyForcibly() }
+            return false
+        }
+        tracePlay(
+            "VIDEO seq=$seq src=${i.width}x${i.height} out=${plan.width}x${plan.height} " +
+                "enhance=$imageEnhancementEnabled mode=${plan.mode}",
+        )
+        return true
     }
 
-    private fun readFrames(i: Info) {
-        val proc = videoProc ?: return
+    private suspend fun readFrames(i: Info, seq: Long, proc: Process, usesGpu: Boolean) {
         val input = java.io.BufferedInputStream(proc.inputStream, 1 shl 16)
         var index = 0L
         try {
-            while (!stopping) {
+            while (!stopping && seq == playSeq.get()) {
                 val jpeg = readJpegFrame(input) ?: run {
                     println("[player] 视频流结束，已读 $index 帧")
                     return
@@ -496,14 +636,63 @@ class VideoEngine(private val sourceUrl: String) {
                 val at = baseMs + (index * 1000.0 / i.fps).toLong()
                 index++
                 val timed = TimedFrame(at, jpeg)
-                // 背压：队列满就等播放线程消费，绝不能丢旧帧——
-                // 丢掉旧帧会让队头始终是「未来帧」，画面就永远停在第一帧。
-                while (!queue.offer(timed, 100, TimeUnit.MILLISECONDS)) {
-                    if (stopping) return
+                // 背压与代号检查必须在同一把锁里：旧线程不能在 seek/缩放重启后
+                // 把上一轮解码出的帧塞进新一轮队列。
+                while (true) {
+                    val state = synchronized(lifecycleLock) {
+                        when {
+                            stopping || seq != playSeq.get() -> 0
+                            queue.offer(timed) -> 1
+                            else -> 2
+                        }
+                    }
+                    if (state == 1) break
+                    if (state == 0) return
+                    delay(100)
                 }
             }
         } catch (e: Throwable) {
             println("[player] 读帧异常: $e")
+            if (usesGpu && !stopping && seq == playSeq.get()) {
+                fallbackFromGpu(seq, proc, "读帧异常 $e", invalidateGpu = index == 0L)
+            }
+        }
+    }
+
+    private fun finishOrFallback(seq: Long): Boolean {
+        if (stopping || seq != playSeq.get()) return false
+        val exit = runCatching { videoProc?.exitValue() }.getOrNull() ?: -999
+        if (activeVideoSeq == seq && activeVideoGpu && exit != 0) {
+            fallbackFromGpu(
+                seq,
+                videoProc,
+                "视频进程异常退出 exit=$exit",
+                invalidateGpu = !firstPainted,
+            )
+            return false
+        }
+        lastEndExitCode = exit
+        return true
+    }
+
+    private fun fallbackFromGpu(
+        seq: Long,
+        proc: Process?,
+        reason: String,
+        invalidateGpu: Boolean,
+    ) {
+        synchronized(lifecycleLock) {
+            if (released || stopping || seq != playSeq.get()) return
+            if (gpuFallbackSeq.getAndSet(seq) == seq) return
+            if (invalidateGpu) {
+                VideoEnhancer.markGpuFailure(reason)
+            } else {
+                forceCpuEnhancement = true
+            }
+            val at = positionMs.coerceAtLeast(0L)
+            tracePlay("GPU_FALLBACK seq=$seq at=$at invalidate=$invalidateGpu reason=$reason")
+            if (proc != null && videoProc === proc && proc.isAlive) runCatching { proc.destroyForcibly() }
+            restartAtCurrentPosition(at, force = true)
         }
     }
 
@@ -637,5 +826,7 @@ class VideoEngine(private val sourceUrl: String) {
         videoProc = null
         audioProc = null
         audioThread = null
+        activeVideoSeq = -1L
+        activeVideoGpu = false
     }
 }

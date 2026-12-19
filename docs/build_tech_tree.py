@@ -29,7 +29,7 @@ N = [
     dict(id="P-HISTORY", layer="L1", name="PC 历史页", summary="本地/云端历史、筛选、管理、继续播。", files=["LibraryScreens.kt: HistoryPage"]),
     dict(id="P-LIBRARY", layer="L1", name="PC 追更/预约/我的", summary="追更提醒、预约、收藏/点赞入口、账号同步码。", files=["LibraryScreens.kt: FollowsPage/ReservePage/MinePage"]),
     dict(id="P-DETAIL", layer="L1", name="PC 详情页", summary="详情、选集、季、剧评、相关推荐、继续看。", files=["DetailScreen.kt"]),
-    dict(id="P-PLAYER", layer="L1", name="PC 播放器", summary="起播、切集、清晰度、倍速、队列、预取、看门狗、历史、弹幕、评论。**独立全屏播放页(进入播放隐藏「刷剧」侧栏)**；顶栏=返回/剧名·集数/详情·选集；底部控制条 播放/倍速/清晰度/选集/音量/全屏；Esc 退出播放。2026-12-19：清晰度按钮打开「画面增强」开关（默认关闭，漫剧/模糊片源可实时开/关并记住；不改档位与取流）。", files=["Player.kt"]),
+    dict(id="P-PLAYER", layer="L1", name="PC 播放器", summary="起播、切集、清晰度、倍速、队列、预取、看门狗、历史、弹幕、评论。**独立全屏播放页(进入播放隐藏「刷剧」侧栏)**；顶栏=返回/剧名·集数/详情·选集；底部控制条 播放/倍速/清晰度/选集/音量/全屏；Esc 退出播放。2026-12-19（1.2.171）：清晰度菜单可实时开关 GPU 画面增强，舞台尺寸防抖后传给引擎按最终显示尺寸直出；暂停时只记状态，恢复/起播生效。", files=["Player.kt"]),
     dict(id="P-FEED", layer="L1", name="PC 刷剧", summary="整屏连播、换剧、预览不记历史；**后 5 部第一集真实流预取（warmFeed），进页即预拉下一页**。", files=["FeedPlayerScreen.kt: FeedPlayerPage", "Player.kt: embedded"]),
     dict(id="P-LOGIN", layer="L1", name="PC 登录/配对", summary="短信 MFA、账号 cookies、匹配码同步。", files=["PcLogin.kt", "PcLoginScreen.kt"]),
     dict(id="P-DONATE", layer="L1", name="PC 打赏浮层", summary="展示打赏码，不接支付 SDK。", files=["Donate.kt"]),
@@ -67,7 +67,8 @@ N = [
 
     # L4 platform
     dict(id="X-PC-STORE", layer="L4", name="PC 本地库", summary="设置（含画面增强开关）、账号、历史、收藏/点赞/追更/预约、缓存统计。", files=["PcStore.kt", "PcHistoryStore.kt", "PcNoticeStore.kt", "%APPDATA%/KaixinguoPC"]),
-    dict(id="X-PC-ENGINE", layer="L4", name="PC 播放引擎", summary="启动/控制 ffmpeg 进程、探测、seek、音量、倍速、暂停。2026-12-18：原 rawvideo 管道 1080 只 11 帧/秒→卡（1.2.165 事故）→ 改 MJPEG 压缩帧管道（1080 141KB/帧，78 帧/秒）+ 输出上限 720→1080（1.2.167）；清晰度标签显示真实像素+码率。2026-12-19：画面增强=1920×1080 边界内最多 2 倍 Lanczos 放大 + 仅亮度 CAS 0.55；默认关闭，播放中切换从当前位置重启本机 ffmpeg、暂停只记状态；超宽源不缩小、不改服务端转码。", files=["VideoEngine.kt"]),
+    dict(id="X-PC-ENGINE", layer="L4", name="PC 播放引擎", summary="启动/控制 ffmpeg 进程、探测、seek、音量、倍速、暂停。2026-12-18：原 rawvideo 管道 1080 只 11 帧/秒→卡（1.2.165 事故）→ 改 MJPEG 压缩帧管道 + 输出上限 720→1080（1.2.167）。2026-12-19（1.2.171）：接收播放器舞台尺寸，按最终显示尺寸直出（最高长边 2560）；GPU 计划由 X-PC-ENHANCER 生成，探测不阻塞起播，运行期失败/首帧超时/2 秒不吐帧自动回退 CPU，旧播放代不污染新队列。", files=["VideoEngine.kt"]),
+    dict(id="X-PC-ENHANCER", layer="L4", name="PC 画面增强", summary="按窗口物理尺寸生成增强帧，优先 GPU：libplacebo EWA Lanczos sharp + anti-ringing + deband，叠加 Anime4K v4 De-Ring/Clamp/Restore CNN M / v3.2 Upscale CNN x2 M，再做亮度 CAS 0.8 与轻量 USM 0.3；GPU 仅用于有效帧率≤30.5，高倍速回退 CPU 直出，>45fps 将长边预算降到 1920。后台预热、失败作废缓存并回退；不修改服务端码流，也不承诺恢复原片不存在的细节或改变画风。", files=["VideoEnhancer.kt", "resources/anime4k/anime4k_chain_m.glsl", "resources/anime4k/LICENSE-Anime4K.txt"]),
     dict(id="X-PC-PREFETCH", layer="L4", name="PC 预取", summary="预热下一集直链/头部/代理，最多按设置 N 集；**刷剧 warmFeed 预载其他剧第一集**。", files=["PlaybackPrefetch.kt"]),
     dict(id="X-PC-UPD", layer="L4", name="PC 平台服务", summary="MSI 更新、日志上传、ffmpeg 路径解析。", files=["Updater.kt", "ClientLog.kt", "Resolver.kt"]),
     dict(id="X-AN-STORE", layer="L4", name="Android 本地库", summary="SharedPreferences：设置、账号、历史、书架、缓存清理。", files=["Store.kt", "ShelfStore.kt", "HistoryStore.kt", "hongguo_pad prefs"]),
@@ -203,7 +204,7 @@ EDGES = [
     ("D-CATALOG","C-API","内容接口"), ("D-CATALOG","C-MODEL","卡片模型"), ("D-CATALOG","X-AN-CACHE","刷剧缓存"),
     ("D-DETAIL","C-API","详情/季/剧评"), ("D-DETAIL","C-MODEL","详情模型"), ("D-DETAIL","D-HISTORY","续播"),
     ("D-PLAY","C-API","playinfo/档位"), ("D-PLAY","C-PROXY","直链代理"), ("D-PLAY","C-MEDIA","解密"),
-    ("D-PLAY","X-PC-ENGINE","PC 播放"), ("D-PLAY","X-AN-EXO","Android 播放"),
+    ("D-PLAY","X-PC-ENGINE","PC 播放"), ("X-PC-ENGINE","X-PC-ENHANCER","增强计划/GPU 预热"), ("D-PLAY","X-AN-EXO","Android 播放"),
     ("D-PLAY","X-PC-PREFETCH","PC 预取"), ("D-PLAY","X-AN-GO","本机取流"), ("D-PLAY","D-HISTORY","进度"),
     ("D-HISTORY","X-PC-STORE","PC 历史"), ("D-HISTORY","X-AN-STORE","Android 历史"),
     ("D-HISTORY","C-API","同步/上报"), ("D-HISTORY","V-HIST","合并"),
@@ -709,7 +710,7 @@ aside{width:310px;flex:0 0 auto;border-right:1px solid var(--line);display:flex;
   <div class="brand"><b>开心果 · 架构世界树</b><span>改前查上下游 · 改后同步这棵树</span></div>
   <input id="q" placeholder="搜索节点 / ID / 文件…  （按 / 聚焦）">
   <div class="tabs"><button id="tabExplore" class="on">探索</button><button id="tabBoard">全景</button><button id="tabReview">评审</button><button id="tabRefactor">合并/拆分</button><button id="tabPlan">修复顺序</button></div>
-  <div class="meta"><span><b id="nCount">0</b> 节点</span><span><b id="eCount">0</b> 条边</span><span><b>PC 1.2.80</b> / <b>Android 2.2.170</b></span></div>
+  <div class="meta"><span><b id="nCount">0</b> 节点</span><span><b id="eCount">0</b> 条边</span><span><b>PC 1.2.171</b> / <b>Android 2.2.295</b></span></div>
 </header>
 <main>
   <aside>

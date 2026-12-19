@@ -227,8 +227,23 @@ def load_props(env_path):
     return out
 
 
+SAFE_GRADLE_PROPS = {"versionName", "versionCode", "pcVersion"}
+
+
+def redact_cmd(cmd):
+    out = []
+    for arg in cmd:
+        text = str(arg)
+        if text.startswith("-P") and "=" in text:
+            name = text[2:].split("=", 1)[0]
+            if name not in SAFE_GRADLE_PROPS:
+                text = "-P%s=***" % name
+        out.append(text)
+    return out
+
+
 def run(cmd, cwd=None, env=None):
-    print("+ " + " ".join(str(c) for c in cmd), flush=True)
+    print("+ " + " ".join(redact_cmd(cmd)), flush=True)
     e = dict(os.environ)
     e.update(env or {})
     p = subprocess.run(cmd, cwd=cwd, env=e)

@@ -304,7 +304,7 @@ object PcStore : AccountState {
             put("prefetch_eps", clamped.toString())
         }
 
-    /** 画面增强：实时放大并锐化轮廓，默认关闭；开启后会增加 CPU 负载 */
+    /** 画面增强：GPU Anime4K 修复/放大 + 锐化，异常与高倍速回退 CPU；默认关闭 */
     var imageEnhancementEnabled: Boolean
         get() = imageEnhanceState.value
         set(v) {

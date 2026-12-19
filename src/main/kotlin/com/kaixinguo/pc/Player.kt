@@ -414,7 +414,8 @@ fun PlayerScreen(
     var wheelAcc by remember { mutableStateOf(0f) }
     var lastWheelAt by remember { mutableStateOf(0L) }
     var lastWheelTick by remember { mutableStateOf(0L) }
-    // 舞台像素高（弹幕字号/车道的自适应基准）
+    // 舞台物理像素（弹幕字号/车道与增强直出尺寸的基准）
+    var stageWpx by remember { mutableStateOf(0f) }
     var stageHpx by remember { mutableStateOf(0f) }
     var detail by remember { mutableStateOf<com.hongguotv.pad.SeriesDetail?>(null) }
     var reviewTotal by remember { mutableStateOf(0) }
@@ -434,6 +435,13 @@ fun PlayerScreen(
     val firstNewFrame = engine?.frame
     LaunchedEffect(engine, firstNewFrame) {
         if (holdVisible && engine != null && firstNewFrame != null) holdVisible = false
+    }
+    // 拖动窗口/退出全屏时等布局稳定再更新，避免每个尺寸变化都重起解码。
+    LaunchedEffect(engine, stageWpx, stageHpx) {
+        val eng = engine ?: return@LaunchedEffect
+        if (stageWpx <= 0f || stageHpx <= 0f) return@LaunchedEffect
+        delay(350)
+        eng.setDisplaySize(stageWpx.toInt(), stageHpx.toInt())
     }
     // 兜底：新流一直没有画面（只有声音/失败）时也要收掉，不能一直盖着。
     // 放宽到 2.5s：PC 每集要新起 ffmpeg 解码进程，正常要 ~1s 才出首帧；
@@ -583,6 +591,7 @@ fun PlayerScreen(
         loadingNote = ""
 
         val eng = VideoEngine((src as PlaySource.Stream).proxy.url)
+        eng.setDisplaySize(stageWpx.toInt(), stageHpx.toInt())
         eng.setImageEnhancement(imageEnhancementOn)
         engine = eng
         // 换集/起播：新引擎从 0 开始播，暂停状态和「启动宽限」一起重置
@@ -898,7 +907,10 @@ fun PlayerScreen(
         Modifier
             .fillMaxSize()
             .background(Color.Black)
-            .onSizeChanged { stageHpx = it.height.toFloat() }
+            .onSizeChanged {
+                stageWpx = it.width.toFloat()
+                stageHpx = it.height.toFloat()
+            }
             .focusRequester(focus)
             .focusable()
             .onPreviewKeyEvent { ev ->
@@ -1541,24 +1553,24 @@ fun PlayerScreen(
             if (popup == "quality") {
                 OverlayAt(anchor("quality"), w = 264, centered = false) {
                     UpMenuCard {
-                        MenuTitle("当前画面")
+                        MenuTitle("源片")
                         Text(
                             qualityLabel(),
                             color = Color.White.copy(alpha = 0.72f),
                             fontSize = 12.sp,
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 3.dp),
                         )
-                        MenuTitle("画面增强")
+                        MenuTitle("画面增强（GPU 动画修复）")
                         MenuRow("关闭", !imageEnhancementOn) {
                             popup = null
                             setImageEnhancement(false)
                         }
-                        MenuRow("开启（漫剧 / 模糊片源）", imageEnhancementOn) {
+                        MenuRow("开启（低码率 / 模糊片源）", imageEnhancementOn) {
                             popup = null
                             setImageEnhancement(true)
                         }
                         Text(
-                            "实时锐化轮廓并最多放大到 1080p；会增加电脑负载，不能补回源片缺失的细节。",
+                            "Anime4K 修复/放大 + 去色带 + CAS/轻量锐化，按窗口尺寸直出；高倍速或 GPU 异常自动走 CPU，不能补回源片缺失的细节或改变画风。",
                             color = Color.White.copy(alpha = 0.52f),
                             fontSize = 11.sp,
                             lineHeight = 16.sp,

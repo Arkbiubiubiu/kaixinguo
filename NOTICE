@@ -52,6 +52,15 @@ Copyright (C) 2026 Kaixinguo PC Authors
      （`bindings/mobile/core`，未修改）。
    - 仅在本机/应用进程内运行，不对外提供服务
 
+7. Anime4K GLSL 着色器
+   - 文件：`anime4k_chain_m.glsl`（由 Anime4K v4.0 De-Ring/Clamp/Restore CNN M
+     与 v3.2 Upscale CNN x2 M 串联），随 Java 资源包分发
+   - 作者：bloc97 及 Anime4K 贡献者
+   - 许可证：MIT License，完整文本见
+     `src/main/resources/anime4k/LICENSE-Anime4K.txt`
+   - 项目主页：https://github.com/bloc97/Anime4K
+   - 用途：PC 本机 GPU 画面修复（仅用户开启画面增强时运行）
+
 完整依赖清单见 `build.gradle.kts`。
 
 ================================================================
