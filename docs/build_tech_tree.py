@@ -29,7 +29,7 @@ N = [
     dict(id="P-HISTORY", layer="L1", name="PC 历史页", summary="本地/云端历史、筛选、管理、继续播。", files=["LibraryScreens.kt: HistoryPage"]),
     dict(id="P-LIBRARY", layer="L1", name="PC 追更/预约/我的", summary="追更提醒、预约、收藏/点赞入口、账号同步码。", files=["LibraryScreens.kt: FollowsPage/ReservePage/MinePage"]),
     dict(id="P-DETAIL", layer="L1", name="PC 详情页", summary="详情、选集、季、剧评、相关推荐、继续看。", files=["DetailScreen.kt"]),
-    dict(id="P-PLAYER", layer="L1", name="PC 播放器", summary="起播、切集、清晰度、倍速、队列、预取、看门狗、历史、弹幕、评论。**独立全屏播放页(进入播放隐藏「刷剧」侧栏)**；顶栏=返回/剧名·集数/详情·选集；底部控制条 播放/倍速/清晰度/选集/音量/全屏；Esc 退出播放。", files=["Player.kt"]),
+    dict(id="P-PLAYER", layer="L1", name="PC 播放器", summary="起播、切集、清晰度、倍速、队列、预取、看门狗、历史、弹幕、评论。**独立全屏播放页(进入播放隐藏「刷剧」侧栏)**；顶栏=返回/剧名·集数/详情·选集；底部控制条 播放/倍速/清晰度/选集/音量/全屏；Esc 退出播放。2026-12-19：清晰度按钮打开「画面增强」开关（默认关闭，漫剧/模糊片源可实时开/关并记住；不改档位与取流）。", files=["Player.kt"]),
     dict(id="P-FEED", layer="L1", name="PC 刷剧", summary="整屏连播、换剧、预览不记历史；**后 5 部第一集真实流预取（warmFeed），进页即预拉下一页**。", files=["FeedPlayerScreen.kt: FeedPlayerPage", "Player.kt: embedded"]),
     dict(id="P-LOGIN", layer="L1", name="PC 登录/配对", summary="短信 MFA、账号 cookies、匹配码同步。", files=["PcLogin.kt", "PcLoginScreen.kt"]),
     dict(id="P-DONATE", layer="L1", name="PC 打赏浮层", summary="展示打赏码，不接支付 SDK。", files=["Donate.kt"]),
@@ -66,8 +66,8 @@ N = [
     dict(id="C-UI", layer="L3", name="主题 / 组件", summary="颜色、字体、卡片、按钮、焦点、布局口径。", files=["Ui.kt", "Theme.kt", "UiMemo.kt"]),
 
     # L4 platform
-    dict(id="X-PC-STORE", layer="L4", name="PC 本地库", summary="设置、账号、历史、收藏/点赞/追更/预约、缓存统计。", files=["PcStore.kt", "PcHistoryStore.kt", "PcNoticeStore.kt", "%APPDATA%/KaixinguoPC"]),
-    dict(id="X-PC-ENGINE", layer="L4", name="PC 播放引擎", summary="启动/控制 ffmpeg 进程、探测、seek、音量、倍速、暂停。2026-12-18：原 rawvideo 管道 1080 只 11 帧/秒→卡（1.2.165 事故）→ 改 MJPEG 压缩帧管道（1080 141KB/帧，78 帧/秒）+ 输出上限 720→1080（1.2.167）；清晰度标签显示真实像素+码率。", files=["VideoEngine.kt"]),
+    dict(id="X-PC-STORE", layer="L4", name="PC 本地库", summary="设置（含画面增强开关）、账号、历史、收藏/点赞/追更/预约、缓存统计。", files=["PcStore.kt", "PcHistoryStore.kt", "PcNoticeStore.kt", "%APPDATA%/KaixinguoPC"]),
+    dict(id="X-PC-ENGINE", layer="L4", name="PC 播放引擎", summary="启动/控制 ffmpeg 进程、探测、seek、音量、倍速、暂停。2026-12-18：原 rawvideo 管道 1080 只 11 帧/秒→卡（1.2.165 事故）→ 改 MJPEG 压缩帧管道（1080 141KB/帧，78 帧/秒）+ 输出上限 720→1080（1.2.167）；清晰度标签显示真实像素+码率。2026-12-19：画面增强=1920×1080 边界内最多 2 倍 Lanczos 放大 + 仅亮度 CAS 0.55；默认关闭，播放中切换从当前位置重启本机 ffmpeg、暂停只记状态；超宽源不缩小、不改服务端转码。", files=["VideoEngine.kt"]),
     dict(id="X-PC-PREFETCH", layer="L4", name="PC 预取", summary="预热下一集直链/头部/代理，最多按设置 N 集；**刷剧 warmFeed 预载其他剧第一集**。", files=["PlaybackPrefetch.kt"]),
     dict(id="X-PC-UPD", layer="L4", name="PC 平台服务", summary="MSI 更新、日志上传、ffmpeg 路径解析。", files=["Updater.kt", "ClientLog.kt", "Resolver.kt"]),
     dict(id="X-AN-STORE", layer="L4", name="Android 本地库", summary="SharedPreferences：设置、账号、历史、书架、缓存清理。", files=["Store.kt", "ShelfStore.kt", "HistoryStore.kt", "hongguo_pad prefs"]),
@@ -106,7 +106,7 @@ N = [
     dict(id="I-SYSTEMD", layer="L6", name="守护/备份", summary="systemd units、镜像 watchdog、隧道 watchdog、备份。", files=["systemd", "mirror_watchdog.sh"]),
     # ================= 架构树补全 2026-11-22：新增节点（覆盖各领域遗漏子系统）=================
     # -- L1 PC 页面补 --
-    dict(id="P-SETTINGS", layer="L1", name="PC 设置页", summary="外观/播放(自动下一集/看完删除/最小化暂停/连播预取集数/清晰度上限/默认倍速)/磁盘清缓存/服务配置(取流/签名/token/历史基址/更新源/设备身份)/关于+检查更新。设置走 PcStore 可观察镜像，改完立即生效。", files=["SettingsScreen.kt:108 SettingsPage", "SettingsScreen.kt:400 ServiceField"]),
+    dict(id="P-SETTINGS", layer="L1", name="PC 设置页", summary="外观/播放(自动下一集/看完删除/最小化暂停/画面增强/连播预取集数/默认倍速)/磁盘清缓存/服务配置(取流/签名/token/历史基址/更新源/设备身份)/关于+检查更新。设置走 PcStore 可观察镜像，改完立即生效。", files=["SettingsScreen.kt:108 SettingsPage", "SettingsScreen.kt:400 ServiceField"]),
     dict(id="P-CREATOR", layer="L1", name="PC 演职员页", summary="演职员资料+作品列表；user_id 取真名，按 tab_type=11/29 双通道搜索兜底并过滤 0 集条目。", files=["CreatorPage.kt:63 CreatorScreen"]),
     # -- L1/L2 Android 补 --
     dict(id="A-INIT", layer="L1", name="Android 启动/初始化/权限/生命周期", summary="Store.init、注入 App 全局态、FeedCache.init、LogUploader.start、后台 DeviceResolver.init(Go取流)、后台 Api.fetchFlags；冷启动先画 LaunchScreen 首帧再组 TvRoot{App()}；onStart/onStop→AppLifecycle(退后台暂停)；Android13+ 运行期请求 POST_NOTIFICATIONS + 建「追更提醒」渠道 + 调度 FollowNotifyWorker(12h/联网/KEEP)。", files=["MainActivity.kt", "FollowNotifyWorker.kt:schedule", "App.kt"]),

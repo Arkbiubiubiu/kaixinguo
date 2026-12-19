@@ -66,6 +66,7 @@ object PcStore : AccountState {
     private val pauseMinState = mutableStateOf(str("pause_min", "1") == "1")
     private val prefetchState = mutableStateOf(str("prefetch_eps", "5").toIntOrNull()?.coerceIn(0, 10) ?: 5)
     private val maxHeightState = mutableStateOf(str("max_height", "1080").toIntOrNull() ?: 1080)
+    private val imageEnhanceState = mutableStateOf(str("image_enhance", "0") == "1")
 
     internal fun save() {
         runCatching {
@@ -301,6 +302,14 @@ object PcStore : AccountState {
             val clamped = v.coerceIn(0, 10)
             prefetchState.value = clamped
             put("prefetch_eps", clamped.toString())
+        }
+
+    /** 画面增强：实时放大并锐化轮廓，默认关闭；开启后会增加 CPU 负载 */
+    var imageEnhancementEnabled: Boolean
+        get() = imageEnhanceState.value
+        set(v) {
+            imageEnhanceState.value = v
+            put("image_enhance", if (v) "1" else "0")
         }
 
     // ---------------- PC 端本地设置（播放偏好，旧版 playback-prefs 同款） ----------------

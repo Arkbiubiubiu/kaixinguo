@@ -2,8 +2,8 @@
 
 > **维护铁律**：每次改动软件（任何模块 / 参数 / 流程）都必须同步更新本树对应节点，并重跑 `docs/build_tech_tree.py` + `tools/check_tree.py` 并 scp `tech-tree.html` 到 `/srv/hgtv-update/`，保证这棵树永远等于最新、最准。**三处同步铁律：每一次更新/动作/修改/优化/发版后，本机工作区 ↔ GitHub（commit+push，HEAD==origin/main）↔ 服务器 /srv/hgtv-update（scp 后回读 sha256）必须是同一份。**
 
-> 基线：2026-11-15
-> PC 1.2.82 · Android 2.2.194（Pad/TV 同一套源码）· 服务端 8080(static/admin)/8082(api)/8081(dual)/9110/9118
+> 基线：2026-12-19
+> PC 1.2.170 · Android 2.2.295（Pad/TV 同一套源码）· 服务端 8080(static/admin)/8082(api)/8081(dual)/9110/9118
 >
 > HTML 由 `docs/build_tech_tree.py` 生成；改完节点/边后运行它重新生成 `tech-tree.html`。
 > 修复顺序见 `docs/REMEDIATION_PLAN.md`，线上在运行看板「架构世界树 → 修复顺序」。
@@ -92,7 +92,7 @@
 | `P-HISTORY` | 历史页 | `LibraryScreens.kt` 的 `HistoryPage` | 本地/云端历史、筛选、管理、继续播 | `P-SHELL` | `D-HISTORY`, `D-ACCOUNT` |
 | `P-LIBRARY` | 追更/预约/我的 | `LibraryScreens.kt` 的 `FollowsPage`、`ReservePage`、`MinePage` | 追更提醒、预约、收藏/点赞入口、账号同步码 | `P-SHELL` | `D-ACCOUNT` |
 | `P-DETAIL` | 详情页 | `DetailScreen.kt` | 详情、选集、季、剧评、相关推荐、继续看 | `P-HOME` 等 | `D-DETAIL`, `D-PLAY` |
-| `P-PLAYER` | PC 播放器 | `Player.kt` | 起播、切集、清晰度、倍速、队列、预取、看门狗、历史、弹幕、评论 | `P-DETAIL`, `P-HISTORY` | `D-PLAY`, `D-HISTORY`, `D-SOCIAL`, `X-PC-ENGINE` |
+| `P-PLAYER` | PC 播放器 | `Player.kt` | 起播、切集、清晰度、画面增强开关、倍速、队列、预取、看门狗、历史、弹幕、评论 | `P-DETAIL`, `P-HISTORY` | `D-PLAY`, `D-HISTORY`, `D-SOCIAL`, `X-PC-ENGINE` |
 | `P-FEED` | PC 刷剧 | `FeedPlayerScreen.kt` 的 `FeedPlayerPage`，`Player.kt` 的 embedded 模式 | 整屏连播、换剧、预览不记历史 | `P-SHELL` | `D-CATALOG`, `D-PLAY` |
 | `P-LOGIN` | PC 登录/配对 | `PcLogin.kt`, `PcLoginScreen.kt` | 短信 MFA、账号 cookies、匹配码同步 | `P-SHELL`, `P-LIBRARY` | `D-ACCOUNT`, `C-API` |
 | `P-DONATE` | 打赏浮层 | `Donate.kt` | 展示打赏码，不接支付 SDK | `P-SHELL` | `C-UI`（码资源） |
@@ -121,7 +121,7 @@
 | `D-HISTORY` | 历史/续播 | `HistoryStore.kt`, `PcHistoryStore.kt`, `HistoryRepository.kt`, `Api.historySync/reportProgress` | 记录真实播放、续播秒数、跨端合并、历史页；合并策略收口在共享 `HistoryRepository`（LIMIT=1500 + 试看保护：低集数短播放<60s 不顶掉高进度，服务端 history_store.py 同规则）；⚠️安卓写历史/报官方必须读 `curIndex/curEpisodes`（remember(startIndex) 换集会重建状态对象，LaunchedEffect(player) 循环攥着旧值——2.2.190 连播历史卡旧集数事故根因） | `P-PLAYER`, `A-PLAYER`, `P-HISTORY`, `A-MISC` | `X-PC-STORE`, `X-AN-STORE`, `C-API`, `V-HIST` |
 | `D-ACCOUNT` | 账号/书架 | `Login.kt`, `PcLogin.kt`, `Api.shelf/follow/reserve/like/pair` | 登录、配对、收藏、点赞、追更、预约、云端状态 | `P-LIBRARY`, `A-MISC`, `A-LOGIN` | `C-API`, `C-SIGN`, `X-PC-STORE`, `X-AN-STORE` |
 | `D-SOCIAL` | 评论/弹幕 | `CommentsPanel.kt`, `Danmaku.kt`, `Player.kt` 弹幕层 | 单集评论、剧评、回复、点赞、弹幕拉取/发送/渲染 | `P-PLAYER`, `A-PLAYER`, `A-SOCIAL` | `C-API` |
-| `D-SETTINGS` | 设置/缓存 | `SettingsPage` 两端，`Store`/`PcStore` | 播放设置、服务配置、缓存清理、关于/更新入口 | `P-SHELL`, `A-SHELL` | `X-PC-STORE`, `X-AN-STORE`, `C-STATE`, `D-UPDATE` |
+| `D-SETTINGS` | 设置/缓存 | `SettingsPage` 两端，`Store`/`PcStore` | 播放设置（PC 含画面增强）、服务配置、缓存清理、关于/更新入口 | `P-SHELL`, `A-SHELL` | `X-PC-STORE`, `X-AN-STORE`, `C-STATE`, `D-UPDATE` |
 | `D-UPDATE` | 更新 | `Updater.kt` 两端，`UpdateProvider.kt`, `ListUpdate.kt` | 检查清单、下载、sha256、安装/重启 | `P-SHELL`, `A-SHELL`, `D-SETTINGS` | `V-STATIC`, `X-PC-UPD`, `X-AN-UPD` |
 | `D-LOG` | 客户端日志 | `ClientLog.kt`, `LogUploader.kt` | 本地日志、脱敏、上传到 `/api/clientlog` | 各页面/播放器 | `V-SERVE`, `X-PC-UPD`, `X-AN-UPD` |
 
@@ -141,8 +141,8 @@
 
 | ID | 节点 | 关键文件 | 职责 | 上游 | 下游 |
 |---|---|---|---|---|---|
-| `X-PC-STORE` | PC 本地库 | `PcStore.kt`, `PcHistoryStore.kt`, `PcNoticeStore.kt` | 设置、账号、历史、追更通知、收藏/点赞/追更/预约、缓存统计 | `D-HISTORY`, `D-ACCOUNT`, `D-SETTINGS` | `%APPDATA%/KaixinguoPC` |
-| `X-PC-ENGINE` | PC 播放引擎 | `VideoEngine.kt` | 启动/控制 ffmpeg 进程、探测、seek、音量、倍速、暂停 | `P-PLAYER` | 本机 `ffmpeg` |
+| `X-PC-STORE` | PC 本地库 | `PcStore.kt`, `PcHistoryStore.kt`, `PcNoticeStore.kt` | 设置（含画面增强开关）、账号、历史、追更通知、收藏/点赞/追更/预约、缓存统计 | `D-HISTORY`, `D-ACCOUNT`, `D-SETTINGS` | `%APPDATA%/KaixinguoPC` |
+| `X-PC-ENGINE` | PC 播放引擎 | `VideoEngine.kt` | 启动/控制 ffmpeg 进程、探测、seek、音量、倍速、暂停；画面增强=1920×1080 边界内最多 2 倍 Lanczos + 仅亮度 CAS 0.55，播放中按当前位置重启本机进程 | `P-PLAYER` | 本机 `ffmpeg` |
 | `X-PC-PREFETCH` | PC 预取 | `PlaybackPrefetch.kt` | 预热下一集直链/头部/代理，最多按设置 N 集 | `P-PLAYER` | `C-API`, `C-PROXY` |
 | `X-PC-UPD` | PC 平台服务 | `Updater.kt`, `ClientLog.kt`, `Resolver.kt` | MSI 更新、日志上传、ffmpeg 路径解析 | `D-UPDATE`, `D-LOG` | `V-STATIC`, `V-SERVE` |
 | `X-AN-STORE` | Android 本地库 | `Store.kt`, `ShelfStore.kt`, `HistoryStore.kt` | SharedPreferences：设置、账号、历史、书架、缓存清理 | `D-HISTORY`, `D-ACCOUNT`, `D-SETTINGS` | `hongguo_pad` prefs |
@@ -550,7 +550,7 @@ flowchart LR
 7. `C-PROXY`/`C-MEDIA`：代理、Range、短读、CENC。
 8. `X-AN-EXO`/`X-PC-ENGINE`：解码器、事件、错误。
 9. `D-HISTORY`：切集/续播/进度。
-10. 验证：正常集 + VVC 集 + 兼容接口 + 转码 + 证书/404 + 预取 + 无缝 + 历史。
+10. 验证：正常集 + VVC 集 + 兼容接口 + 转码 + 证书/404 + 预取 + 无缝 + 历史 + 画面增强开/关、暂停切换、切集保持、1080p 性能。
 
 ### 6.2 改首页/详情/榜单
 
@@ -643,8 +643,8 @@ flowchart LR
 
 ## 9. 版本基线
 
-- PC：`1.2.162`（`build.gradle.kts` 的 `pcVersion`）
-- Android：`2.2.289`（`android/pad/build.gradle.kts` 的 `versionCode=409`）
+- PC：`1.2.170`（`build.gradle.kts` 的 `pcVersion`）
+- Android：`2.2.295`（`android/pad/build.gradle.kts` 的 `versionCode=415`）
 - 服务端：`hgtv-update`（8080）、`dual-server`（8081）、`streamsrv`（9110）、`oroplay`（9118）
 - 公网：小请求走樱花 `dl.fabao.xin:44468`；转码大文件走 CF `tc.fabao.xin`；官网/看板 `hgtv.fabao.xin` / `kxg.fabao.xin`（frp-bar 自签已关、cpolar 已删）
 
@@ -668,7 +668,7 @@ flowchart LR
 | L1 | `P-HISTORY` | PC 历史页 | 本地/云端历史、筛选、管理、继续播。 |
 | L1 | `P-LIBRARY` | PC 追更/预约/我的 | 追更提醒、预约、收藏/点赞入口、账号同步码。 |
 | L1 | `P-DETAIL` | PC 详情页 | 详情、选集、季、剧评、相关推荐、继续看。 |
-| L1 | `P-PLAYER` | PC 播放器 | 起播、切集、清晰度、倍速、队列、预取、看门狗、历史、弹幕、评论。**独立全屏播放页(进入播放隐藏「刷剧」侧栏)**；顶栏=返回/剧名·集数/详情·选集；底部控制条 播放/倍速/清晰度/选集/音量/全屏；Esc 退出播放。 |
+| L1 | `P-PLAYER` | PC 播放器 | 起播、切集、清晰度、倍速、队列、预取、看门狗、历史、弹幕、评论。**独立全屏播放页(进入播放隐藏「刷剧」侧栏)**；顶栏=返回/剧名·集数/详情·选集；底部控制条 播放/倍速/清晰度/选集/音量/全屏；Esc 退出播放。2026-12-19：清晰度按钮打开「画面增强」开关（默认关闭，漫剧/模糊片源可实时开/关并记住；不改档位与取流）。 |
 | L1 | `P-FEED` | PC 刷剧 | 整屏连播、换剧、预览不记历史；**后 5 部第一集真实流预取（warmFeed），进页即预拉下一页**。 |
 | L1 | `P-LOGIN` | PC 登录/配对 | 短信 MFA、账号 cookies、匹配码同步。 |
 | L1 | `P-DONATE` | PC 打赏浮层 | 展示打赏码，不接支付 SDK。 |
@@ -697,8 +697,8 @@ flowchart LR
 | L3 | `C-PROXY` | 直链代理 | 拉 1MB 头部、准备样本表、本地 HTTP 代理、Range/短读处理。 |
 | L3 | `C-STATE` | 全局契约 | loggedIn、cookies、maxHeight、playBases、historyBase、设备身份、历史接口。 |
 | L3 | `C-UI` | 主题 / 组件 | 颜色、字体、卡片、按钮、焦点、布局口径。 |
-| L4 | `X-PC-STORE` | PC 本地库 | 设置、账号、历史、收藏/点赞/追更/预约、缓存统计。 |
-| L4 | `X-PC-ENGINE` | PC 播放引擎 | 启动/控制 ffmpeg 进程、探测、seek、音量、倍速、暂停。2026-12-18：原 rawvideo 管道 1080 只 11 帧/秒→卡（1.2.165 事故）→ 改 MJPEG 压缩帧管道（1080 141KB/帧，78 帧/秒）+ 输出上限 720→1080（1.2.167）；清晰度标签显示真实像素+码率。 |
+| L4 | `X-PC-STORE` | PC 本地库 | 设置（含画面增强开关）、账号、历史、收藏/点赞/追更/预约、缓存统计。 |
+| L4 | `X-PC-ENGINE` | PC 播放引擎 | 启动/控制 ffmpeg 进程、探测、seek、音量、倍速、暂停。2026-12-18：原 rawvideo 管道 1080 只 11 帧/秒→卡（1.2.165 事故）→ 改 MJPEG 压缩帧管道（1080 141KB/帧，78 帧/秒）+ 输出上限 720→1080（1.2.167）；清晰度标签显示真实像素+码率。2026-12-19：画面增强=1920×1080 边界内最多 2 倍 Lanczos 放大 + 仅亮度 CAS 0.55；默认关闭，播放中切换从当前位置重启本机 ffmpeg、暂停只记状态；超宽源不缩小、不改服务端转码。 |
 | L4 | `X-PC-PREFETCH` | PC 预取 | 预热下一集直链/头部/代理，最多按设置 N 集；**刷剧 warmFeed 预载其他剧第一集**。 |
 | L4 | `X-PC-UPD` | PC 平台服务 | MSI 更新、日志上传、ffmpeg 路径解析。 |
 | L4 | `X-AN-STORE` | Android 本地库 | SharedPreferences：设置、账号、历史、书架、缓存清理。 |
@@ -731,7 +731,7 @@ flowchart LR
 | L6 | `I-GITHUB` | GitHub Release 更新镜像 | 公开 kaixinguo Release 资产；axisnow/gh-proxy 加速；固定 tag 地址（/srv/hgtv-update/github-release-tag，禁用会被 CDN 缓存的 latest/download）；下载线路 axisnow→gh-proxy→dl.fabao.xin(真证书兜底)，已去 frp-bar 自签/cpolar；客户端不再信任所有证书；PC/安卓/TV 3 段。 |
 | L6 | `I-STATE` | 服务端状态 | 历史、房间、feed-cache、heat、clientlogs、access 流水、admin token。 |
 | L6 | `I-SYSTEMD` | 守护/备份 | systemd units、镜像 watchdog、隧道 watchdog、备份。 |
-| L1 | `P-SETTINGS` | PC 设置页 | 外观/播放(自动下一集/看完删除/最小化暂停/连播预取集数/清晰度上限/默认倍速)/磁盘清缓存/服务配置(取流/签名/token/历史基址/更新源/设备身份)/关于+检查更新。设置走 PcStore 可观察镜像，改完立即生效。 |
+| L1 | `P-SETTINGS` | PC 设置页 | 外观/播放(自动下一集/看完删除/最小化暂停/画面增强/连播预取集数/默认倍速)/磁盘清缓存/服务配置(取流/签名/token/历史基址/更新源/设备身份)/关于+检查更新。设置走 PcStore 可观察镜像，改完立即生效。 |
 | L1 | `P-CREATOR` | PC 演职员页 | 演职员资料+作品列表；user_id 取真名，按 tab_type=11/29 双通道搜索兜底并过滤 0 集条目。 |
 | L1 | `A-INIT` | Android 启动/初始化/权限/生命周期 | Store.init、注入 App 全局态、FeedCache.init、LogUploader.start、后台 DeviceResolver.init(Go取流)、后台 Api.fetchFlags；冷启动先画 LaunchScreen 首帧再组 TvRoot{App()}；onStart/onStop→AppLifecycle(退后台暂停)；Android13+ 运行期请求 POST_NOTIFICATIONS + 建「追更提醒」渠道 + 调度 FollowNotifyWorker(12h/联网/KEEP)。 |
 | L1 | `A-TV-FOCUS` | TV 焦点体系 / 遥控器键位 | TvRoot 整屏单点焦点框(TvFocusFrame)；侧栏 NavRail 锁+1dp 焦点跳板+返回语义(压栈出栈/进板块回导航层/顶层再退出)；播放器 tvKeys/feedKeys/媒体键 KEYCODE_MEDIA_*/数字键快进；Pad 不锁、无焦点框、触屏优先。 |

@@ -112,6 +112,10 @@ class VideoEngine(private val sourceUrl: String) {
     private var volume = 1f
     private var speed = 1f
 
+    /** 画面增强：Lanczos 放大 + CAS 自适应锐化；只在用户明确开启时增加负载 */
+    @Volatile
+    private var imageEnhancementEnabled = false
+
     // 2026-12-18：换 MJPEG 管道后把输出上限从 720 提到 1080（原 720 上限是 rawvideo 管道撑不住的历史遗留）。
     private var outHeight = 1080
     private var outWidth = 1920
@@ -176,13 +180,27 @@ class VideoEngine(private val sourceUrl: String) {
 
         val srcH = size.second.coerceAtLeast(2)
         val srcW = size.first.coerceAtLeast(2)
-        // 2026-12-18：换 MJPEG 管道后输出上限 720→1080（1080 一帧 141KB，管道+Skia 78 帧/秒）
-        outHeight = minOf(1080, srcH)
-        outWidth = (srcW.toDouble() * outHeight / srcH).toInt().let { it - (it % 2) }
+        applyOutputSize(srcW, srcH)
 
         val result = Info(srcW, srcH, fps.coerceIn(1.0, 60.0), hasAudio, duration)
         info = result
         return result
+    }
+
+    /**
+     * 普通播放保持现有尺寸算法；画面增强时在 1920×1080 边界内、最多 2 倍源尺寸，
+     * 用 Lanczos 给低清漫剧补显示像素。原本已超过边界宽度的超宽源保持原尺寸，不反向缩水。
+     */
+    private fun applyOutputSize(srcW: Int, srcH: Int) {
+        val baseH = minOf(1080, srcH)
+        val targetH = if (imageEnhancementEnabled) {
+            val scale = minOf(2.0, 1920.0 / srcW, 1080.0 / srcH)
+            maxOf(baseH, (srcH * scale).toInt())
+        } else {
+            baseH
+        }
+        outHeight = targetH
+        outWidth = (srcW.toDouble() * outHeight / srcH).toInt().let { it - (it % 2) }
     }
 
     // ---------------- 控制 ----------------
@@ -293,6 +311,25 @@ class VideoEngine(private val sourceUrl: String) {
             stopProcesses()
             start(at)
         }
+    }
+
+    /**
+     * 播放中切换画面增强：不重新取流，只按当前位置重启本机解码管线。
+     * 暂停时只记下状态，恢复播放时自然生效；首帧等待期间切换也按最新设置重来。
+     */
+    fun setImageEnhancement(enabled: Boolean) {
+        if (imageEnhancementEnabled == enabled) return
+        val at = positionMs.coerceAtLeast(0L)
+        imageEnhancementEnabled = enabled
+        info?.let { applyOutputSize(it.width, it.height) }
+        // 只有正在出帧或首帧等待中的视频进程才需要重启；播完/已暂停时只记状态。
+        if (videoProc?.isAlive != true || (!playing && firstPainted)) return
+        stopping = true
+        stopProcesses()
+        pausedAtMs = at
+        positionMs = at
+        playing = false
+        start(at)
     }
 
     fun release() {
@@ -419,13 +456,20 @@ class VideoEngine(private val sourceUrl: String) {
 
     private fun startVideo(atMs: Long, i: Info) {
         val exe = Ffmpeg.binary() ?: return
+        val videoFilter = if (imageEnhancementEnabled) {
+            // CAS 只增强亮度平面：轮廓更清楚，避免彩色描边/色边；也少了约四成滤镜开销。
+            "scale=$outWidth:$outHeight:flags=lanczos+accurate_rnd+full_chroma_int," +
+                "cas=strength=0.55:planes=1"
+        } else {
+            "scale=$outWidth:$outHeight"
+        }
         val cmd = listOf(
             exe.absolutePath, "-hide_banner", "-loglevel", "error",
             "-hwaccel", "d3d11va",
             "-ss", "%.3f".format(atMs / 1000.0),
             "-i", sourceUrl,
             "-an",
-            "-vf", "scale=$outWidth:$outHeight",
+            "-vf", videoFilter,
             // 2026-12-18：不再 -f rawvideo -pix_fmt bgra（8.3MB/帧 管道只送得动 11 帧/秒），
             // 改让 ffmpeg 出 MJPEG 压缩帧（q:v 1 最高质量，一帧 141KB），Skia 端 makeFromEncoded 解码。
             "-c:v", "mjpeg", "-q:v", "1",

@@ -237,6 +237,7 @@ fun PlayerScreen(
     var muted by remember { mutableStateOf(PcStore.mutedPref) }
     // 老版本可能把 3.0 写进了设置，读出来先夹到引擎真正支持的区间
     var speed by remember { mutableStateOf(PcStore.playbackRate.coerceIn(0.75f, 2f)) }
+    var imageEnhancementOn by remember { mutableStateOf(PcStore.imageEnhancementEnabled) }
     var tick by remember { mutableStateOf(0L) }
     var danmakuOn by remember { mutableStateOf(PcStore.danmakuEnabled) }
     var danmaku by remember { mutableStateOf<List<DmItem>>(emptyList()) }
@@ -315,6 +316,28 @@ fun PlayerScreen(
         } else {
             e.resume(); userPaused = false; keyboardPaused = false
         }
+    }
+    fun setImageEnhancement(on: Boolean) {
+        imageEnhancementOn = on
+        PcStore.imageEnhancementEnabled = on
+        engine?.setImageEnhancement(on)
+    }
+    fun qualityLabel(): String {
+        val info = engine?.info
+        val tier = tiers.maxByOrNull { it.size }
+        val kbps = if (info != null && info.durationMs > 0 && (tier?.size ?: 0L) > 0) {
+            ((tier?.size ?: 0L) * 8 / info.durationMs).toInt()
+        } else {
+            0
+        }
+        val base = if (info != null && info.height > 0) {
+            val real = if (kbps > 0) "${info.width}×${info.height} · ${kbps}kbps" else "${info.width}×${info.height}"
+            val definition = tier?.definition.orEmpty()
+            if (definition.isNotEmpty() && definition != "${minOf(info.width, info.height)}p") "$real（标$definition）" else real
+        } else {
+            "自动"
+        }
+        return base
     }
     // 评论面板加载（首屏 need_count 带回总数；翻页带回 cursor）
     fun loadComments(reset: Boolean) {
@@ -560,6 +583,7 @@ fun PlayerScreen(
         loadingNote = ""
 
         val eng = VideoEngine((src as PlaySource.Stream).proxy.url)
+        eng.setImageEnhancement(imageEnhancementOn)
         engine = eng
         // 换集/起播：新引擎从 0 开始播，暂停状态和「启动宽限」一起重置
         userPaused = false
@@ -1299,6 +1323,7 @@ fun PlayerScreen(
             val duration = engine?.info?.durationMs ?: 0L
             ScrubBar(tick, duration) { ratio -> engine?.seekTo((ratio * duration).toLong()) }
             Spacer(Modifier.height(2.dp))
+            val qLabel = qualityLabel()
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 CtrlIcon(if (engine?.playing == true) Icons.Filled.Pause else Icons.Filled.PlayArrow) {
                     engine?.let {
@@ -1381,20 +1406,28 @@ fun PlayerScreen(
                 Box(Modifier.onGloballyPositioned { val p = it.positionInWindow(); val c = androidx.compose.ui.unit.IntOffset((p.x + it.size.width / 2).toInt(), (p.y + it.size.height / 2).toInt()); btnPos["speed"] = c; btnCenter["speed"] = c }) {
                     SpeedButton(speed, popup == "speed") { popup = if (popup == "speed") null else "speed" }
                 }
-                // 清晰度：只读显示当前实际画面（2026-12-18 起显示真实像素+码率，虚标时标出来）
-                val qInfo = engine?.info
-                val qTier = tiers.maxByOrNull { it.size }
-                val qKbps = if (qInfo != null && qInfo.durationMs > 0 && (qTier?.size ?: 0L) > 0) ((qTier?.size ?: 0L) * 8 / qInfo.durationMs).toInt() else 0
-                val qLabel = if (qInfo != null && qInfo.height > 0) {
-                    val real = if (qKbps > 0) "${qInfo.width}×${qInfo.height} · ${qKbps}kbps" else "${qInfo.width}×${qInfo.height}"
-                    val dn = qTier?.definition.orEmpty()
-                    if (dn.isNotEmpty() && dn != "${minOf(qInfo.width, qInfo.height)}p") "$real（标$dn）" else real
-                } else "自动"
-                CtrlText(
-                    Icons.Filled.PersonalVideo,
-                    qLabel,
-                    onClick = {},
-                )
+                // 画质与画面增强：显示源片真实像素/码率，弹出增强开关
+                Box(
+                    Modifier.onGloballyPositioned {
+                        val p = it.positionInWindow()
+                        val c = androidx.compose.ui.unit.IntOffset(
+                            (p.x + it.size.width / 2).toInt(),
+                            (p.y + it.size.height / 2).toInt(),
+                        )
+                        btnPos["quality"] = androidx.compose.ui.unit.IntOffset(
+                            (p.x + it.size.width).toInt(),
+                            p.y.toInt(),
+                        )
+                        btnCenter["quality"] = c
+                    },
+                ) {
+                    CtrlText(
+                        Icons.Filled.PersonalVideo,
+                        qLabel,
+                        highlighted = imageEnhancementOn,
+                        onClick = { popup = if (popup == "quality") null else "quality" },
+                    )
+                }
                 Box(Modifier.onGloballyPositioned { val p = it.positionInWindow(); btnPos["episodes"] = androidx.compose.ui.unit.IntOffset((p.x + it.size.width).toInt(), p.y.toInt()); btnCenter["episodes"] = androidx.compose.ui.unit.IntOffset((p.x + it.size.width / 2).toInt(), (p.y + it.size.height / 2).toInt()) }) {
                     CtrlText(Icons.AutoMirrored.Filled.List, "选集·全${episodes.size}集") { popup = if (popup == "episodes") null else "episodes" }
                 }
@@ -1486,6 +1519,7 @@ fun PlayerScreen(
                         }
                         when (hit) {
                             "speed" -> popup = if (popup == "speed") null else "speed"
+                            "quality" -> popup = if (popup == "quality") null else "quality"
                             "episodes" -> popup = if (popup == "episodes") null else "episodes"
                             "dmset" -> popup = if (popup == "dmset") null else "dmset"
                             "volume" -> muteToggle()
@@ -1501,6 +1535,35 @@ fun PlayerScreen(
                         listOf(0.75f, 1f, 1.25f, 1.5f, 2f).forEach { s ->
                             MenuRow(speedLabel(s), speed == s) { popup = null; speed = s; PcStore.playbackRate = s; engine?.setSpeed(s) }
                         }
+                    }
+                }
+            }
+            if (popup == "quality") {
+                OverlayAt(anchor("quality"), w = 264, centered = false) {
+                    UpMenuCard {
+                        MenuTitle("当前画面")
+                        Text(
+                            qualityLabel(),
+                            color = Color.White.copy(alpha = 0.72f),
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 3.dp),
+                        )
+                        MenuTitle("画面增强")
+                        MenuRow("关闭", !imageEnhancementOn) {
+                            popup = null
+                            setImageEnhancement(false)
+                        }
+                        MenuRow("开启（漫剧 / 模糊片源）", imageEnhancementOn) {
+                            popup = null
+                            setImageEnhancement(true)
+                        }
+                        Text(
+                            "实时锐化轮廓并最多放大到 1080p；会增加电脑负载，不能补回源片缺失的细节。",
+                            color = Color.White.copy(alpha = 0.52f),
+                            fontSize = 11.sp,
+                            lineHeight = 16.sp,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                        )
                     }
                 }
             }
@@ -1728,7 +1791,7 @@ private fun OverlayAt(
 private fun UpMenuCard(content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
     Column(
         Modifier.widthIn(min = 132.dp).clip(RoundedCornerShape(10.dp))
-            .background(Color(0xE6101014))
+            .background(Color(0xF5101014))
             .border(1.dp, Color(0x1AFFFFFF), RoundedCornerShape(10.dp))
             .padding(vertical = 5.dp),
         content = content,
@@ -2079,22 +2142,39 @@ private fun CtrlIcon(
 
 /** 控制栏「图标 + 文字」按钮（倍速/清晰度/选集）。 */
 @Composable
-private fun CtrlText(icon: ImageVector, text: String, mono: Boolean = false, onClick: () -> Unit) {
+private fun CtrlText(
+    icon: ImageVector,
+    text: String,
+    mono: Boolean = false,
+    highlighted: Boolean = false,
+    onClick: () -> Unit,
+) {
     var hovered by remember { mutableStateOf(false) }
     Row(
         Modifier.height(32.dp).clip(RoundedCornerShape(8.dp))
-            .background(if (hovered) Color(0x33FFFFFF) else Color.Transparent)
+            .background(
+                when {
+                    highlighted -> Palette.accent.copy(alpha = 0.2f)
+                    hovered -> Color(0x33FFFFFF)
+                    else -> Color.Transparent
+                },
+            )
             .onPointerEvent(PointerEventType.Enter) { hovered = true }
             .onPointerEvent(PointerEventType.Exit) { hovered = false }
             .clickable { onClick() }
             .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+        Icon(
+            icon,
+            contentDescription = null,
+            tint = if (highlighted) Palette.accentHover else Color.White,
+            modifier = Modifier.size(16.dp),
+        )
         Spacer(Modifier.width(6.dp))
         Text(
             text,
-            color = Color.White,
+            color = if (highlighted) Palette.accentHover else Color.White,
             fontSize = 13.sp,
             fontWeight = FontWeight.Medium,
             fontFamily = if (mono) FontFamily.Monospace else null,

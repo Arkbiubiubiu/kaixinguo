@@ -139,6 +139,15 @@ internal fun SettingsPage() {
                     SettingToggle("看完自动删除记录", PcStore.deleteAfterFinish) { PcStore.deleteAfterFinish = it }
                     Spacer(Modifier.height(10.dp))
                     SettingToggle("最小化时自动暂停", PcStore.pauseOnMinimize) { PcStore.pauseOnMinimize = it }
+                    Spacer(Modifier.height(10.dp))
+                    SettingToggle("画面增强（漫剧 / 模糊片源）", PcStore.imageEnhancementEnabled) {
+                        PcStore.imageEnhancementEnabled = it
+                    }
+                    Text(
+                        "实时锐化轮廓并最多放大到 1080p；会增加电脑负载，播放器中也可随时切换。",
+                        color = Palette.faint,
+                        fontSize = 12.sp,
+                    )
                     Spacer(Modifier.height(14.dp))
                     // 连播预取集数（旧版 issue #6）：0=关闭。
                     // 紧凑步进器（用户反馈整条滑杆太丑）：− 数字 +，行内完成
