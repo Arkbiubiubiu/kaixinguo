@@ -3,7 +3,7 @@
 > **维护铁律**：每次改动软件（任何模块 / 参数 / 流程）都必须同步更新本树对应节点，并重跑 `docs/build_tech_tree.py` + `tools/check_tree.py` 并 scp `tech-tree.html` 到 `/srv/hgtv-update/`，保证这棵树永远等于最新、最准。**三处同步铁律：每一次更新/动作/修改/优化/发版后，本机工作区 ↔ GitHub（commit+push，HEAD==origin/main）↔ 服务器 /srv/hgtv-update（scp 后回读 sha256）必须是同一份。**
 
 > 基线：2026-12-19
-> PC 1.2.172 · Android 2.2.295（Pad/TV 同一套源码）· 服务端 8080(static/admin)/8082(api)/8081(dual)/9110/9118
+> PC 1.2.173 · Android 2.2.295（Pad/TV 同一套源码）· 服务端 8080(static/admin)/8082(api)/8081(dual)/9110/9118
 >
 > HTML 由 `docs/build_tech_tree.py` 生成；改完节点/边后运行它重新生成 `tech-tree.html`。
 > 修复顺序见 `docs/REMEDIATION_PLAN.md`，线上在运行看板「架构世界树 → 修复顺序」。
@@ -84,7 +84,7 @@
 
 | ID | 节点 | 关键文件 | 职责 | 上游 | 下游 |
 |---|---|---|---|---|---|
-| `P-SHELL` | 应用壳/侧栏/路由 | `Main.kt` 的 `AppShell`、`RouteHolder`、`Route` | 窗口、侧栏、页面切换、返回栈、打赏浮层 | `S-PC` | `P-HOME`…`P-LOGIN` |
+| `P-SHELL` | 应用壳/侧栏/路由 | `Main.kt` 的 `AppShell`、`RouteHolder`、`Route` | 窗口、侧栏、页面切换、返回栈、打赏浮层；1.2.173 起启动预检不在根组合订阅画面增强 State，避免切换开关重跑单实例锁而退出 | `S-PC` | `P-HOME`…`P-LOGIN` |
 | `P-HOME` | 首页 | `HomeScreens.kt` 的 `HomePage` | 推荐/漫剧/真人剧三 tab、hero、卡片流、换一批；tab/列表/hero/滚动存 `PageMemo` | `P-SHELL` | `D-CATALOG`, `D-DETAIL`, `D-PLAY` |
 | `P-FIND` | 找剧/搜索 | `FindScreen.kt` 的 `FindPage` | 搜索、联想、筛选、结果；条件/结果/分页/滚动存 `PageMemo` | `P-SHELL` | `D-CATALOG` |
 | `P-RANK` | 排行榜 | `RankScreen.kt` 的 `RankPage` | 榜单分类、筛选、月榜、演员榜；大类/子榜/筛选/列表/分页/滚动全部记忆 | `P-SHELL` | `D-CATALOG` |
@@ -644,7 +644,7 @@ flowchart LR
 
 ## 9. 版本基线
 
-- PC：`1.2.172`（`build.gradle.kts` 的 `pcVersion`）
+- PC：`1.2.173`（`build.gradle.kts` 的 `pcVersion`）
 - Android：`2.2.295`（`android/pad/build.gradle.kts` 的 `versionCode=415`）
 - 服务端：`hgtv-update`（8080）、`dual-server`（8081）、`streamsrv`（9110）、`oroplay`（9118）
 - 公网：小请求走樱花 `dl.fabao.xin:44468`；转码大文件走 CF `tc.fabao.xin`；官网/看板 `hgtv.fabao.xin` / `kxg.fabao.xin`（frp-bar 自签已关、cpolar 已删）
@@ -661,7 +661,7 @@ flowchart LR
 | L0 | `S-TV` | Android TV | 电视遥控器客户端，flavor tv，包名 com.hongguotv.nativeapp。 |
 | L0 | `S-WEB` | 官网 / 下载页 | 三端下载入口，读取版本清单并跳转下载节点。 |
 | L0 | `S-ADMIN` | 管理看板 | 设备数、版本、接入端口、请求量、VVC 使用；顶部「架构世界树」页签。 |
-| L1 | `P-SHELL` | PC 应用壳 / 路由 | 窗口、侧栏、页面切换、返回栈、打赏浮层。所有 PC 页面从这里进入。**侧栏仅在页面态(route==null)显示；进入播放页(Route.Player)隐藏侧栏=独立全屏**。 |
+| L1 | `P-SHELL` | PC 应用壳 / 路由 | 窗口、侧栏、页面切换、返回栈、打赏浮层。所有 PC 页面从这里进入。**侧栏仅在页面态(route==null)显示；进入播放页(Route.Player)隐藏侧栏=独立全屏**。PC 1.2.173：根组合里的启动预检只读持久化配置，不订阅 Compose State，避免切换画面增强时根组合重跑并再次执行单实例锁检查导致退出。 |
 | L1 | `P-HOME` | PC 首页 | 推荐/漫剧/真人剧三 tab、hero、卡片流、换一批、继续看；tab/列表/hero/滚动存 UiMemo，详情返回保留现场。 |
 | L1 | `P-FIND` | PC 找剧 / 搜索 | 搜索、联想、筛选、结果列表；条件/结果/分页/滚动存 FindMemo+UiMemo，详情返回不丢。 |
 | L1 | `P-RANK` | PC 排行榜 | 榜单分类、筛选、月榜、演员榜；大类/子榜/筛选/列表/分页/滚动全部记忆，详情返回保留。 |

@@ -287,7 +287,9 @@ fun main() = application {
     // 优先 IPv6；纯 IPv4 网络仍会回退，不影响其他机器。
     System.setProperty("java.net.preferIPv6Addresses", "true")
     boot()
-    if (PcStore.imageEnhancementEnabled) VideoEnhancer.warmUp(Ffmpeg.binary())
+    // 这里位于 application 根组合中，绝不能读 Compose State，否则任何地方切换该开关
+    // 都会让根组合重跑，并再次执行上面的单实例锁检查而误退。启动预检只读持久化值。
+    if (PcStore.str("image_enhance", "0") == "1") VideoEnhancer.warmUp(Ffmpeg.binary())
     // 日志定时回传（每 10 分钟发增量）
     runCatching { ClientLog.start() }
     // 缓存自动清理（封面 30 天/最多 3000 张，VVC 7 天）：后台跑，不拖启动
