@@ -684,7 +684,7 @@ flowchart LR
 | L2 | `D-CATALOG` | 内容目录 | 首页/找剧/排行/新剧/日历的数据编排与缓存；新剧翻页必须带 session_id（只传 offset 上游会重复第 1 页）。 |
 | L2 | `D-DETAIL` | 详情/选集/季 | 详情、集数映射、季切换、相关推荐、剧评。 |
 | L2 | `D-PLAY` | 播放编排 | 选档、取流、预取、队列、无缝切集、看门狗、清晰度/倍速；**全 VVC 集先等转码 job 再选档**；**下一集未就绪不得预排后一集，防止播完跳过 N+1**。 |
-| L2 | `D-HISTORY` | 历史 / 续播 | 记录真实播放、续播秒数、跨端合并、历史页。合并策略已收口到 HistoryRepository（PC/Android 共用）。2026-12-18：换账号清本机旧历史（clearAccount + uid 变时 clearHistory + 清 histVerCache），防两账号历史混在一起。2026-12-19：clearHistory 还要清 progress_<seriesId>/pos_<vid>/lastPos（否则详情页 Store.progress 回落旧值显示「继续看第N集」）；Store.init 自愈清孤儿 progress_。 |
+| L2 | `D-HISTORY` | 历史 / 续播 | 记录真实播放、续播秒数、跨端合并、历史页。合并策略已收口到 HistoryRepository（PC/Android 共用）。2026-12-18：换账号清本机旧历史（clearAccount + uid 变时 clearHistory + 清 histVerCache），防两账号历史混在一起。2026-12-19：clearHistory 还要清 progress_<seriesId>/pos_<vid>/lastPos（否则详情页 Store.progress 回落旧值显示「继续看第N集」）；Store.init 自愈清孤儿 progress_。2026-12-19：换账号总清 clearAccountScopedData（历史+收藏/点赞/追更/预约集合卡片+follow_badge/fb_+feed_blocked+DetailCache+listCache+UiMemo+FeedCache，PC 同口径）。 |
 | L2 | `D-ACCOUNT` | 账号 / 书架 | 登录、配对、收藏、点赞、追更、预约、云端状态。 |
 | L2 | `D-SOCIAL` | 评论 / 弹幕 | 单集评论、剧评、回复、点赞、弹幕拉取/发送/渲染。 |
 | L2 | `D-SETTINGS` | 设置 / 缓存 | 播放设置、服务配置、缓存清理、关于/更新入口。 |

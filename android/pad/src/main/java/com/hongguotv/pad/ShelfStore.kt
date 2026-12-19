@@ -105,6 +105,18 @@ object ShelfStore {
         Store.prefs().edit().remove("shelf_cards").apply()
     }
 
+    /** 2026-12-19 换账号：清掉 收藏/点赞/追更/预约 的 id 集合、卡片缓存、预约时间（全跟账号走）。 */
+    fun clearAllShelf() {
+        val keys = listOf(
+            "favorite", "like", "follow", "reserve",
+            "cards_favorite", "cards_like", "cards_follow", "cards_reserve",
+            "shelf_cards", "reserve_times",
+        )
+        val e = Store.prefs().edit()
+        keys.forEach { e.remove(it) }
+        e.apply()
+    }
+
     fun shelfCard(seriesId: String): SeriesCard? {
         val arr = runCatching { JSONArray(Store.prefs().getString("shelf_cards", "[]")) }
             .getOrDefault(JSONArray())

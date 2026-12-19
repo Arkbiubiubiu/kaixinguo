@@ -923,9 +923,7 @@ internal fun MinePage(onOpen: (String) -> Unit, onPlay: (String) -> Unit, onLogi
             } else {
                 OutlineButton(if (confirmExit) "确认退出？" else "退出") {
                     if (confirmExit) {
-                        PcStore.accountCookies = ""
-                        PcStore.accountName = ""
-                        PcStore.loginPairCode = ""   // 退出清匹配码，避免旧码带到新账号
+                        PcStore.clearAccount()   // 2026-12-19 统一：账号字段 + 所有账号级本地数据/缓存
                         confirmExit = false
                         loggedIn = false
                         status = "已退出登录"

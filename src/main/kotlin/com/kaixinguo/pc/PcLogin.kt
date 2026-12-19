@@ -274,9 +274,9 @@ object PcLogin {
         PcStore.accountUid = uid
         PcStore.accountSource = "local"
         PcStore.accountSyncedAt = System.currentTimeMillis()
-        // 换账号：清掉本机上一个账号遗留的本地历史/进度，避免串号
+        // 换账号：清掉本机上一个账号遗留的本地数据/缓存（2026-12-19 统一总清）
         if (prevUid.isNotBlank() && uid.isNotBlank() && prevUid != uid) {
-            runCatching { PcHistoryStore.clearHistory() }
+            runCatching { PcStore.clearAccountScopedData() }
         }
         csrf = ""
         // 登录成功后后台把本机历史写进服务器桶（best-effort，失败忽略）：供 TV 等只读桶的配对设备读取。

@@ -230,6 +230,19 @@ internal object PageMemo {
     var detailTab = 0
     val detailScroll = androidx.compose.foundation.ScrollState(0)
 
+    /** 2026-12-19 换账号：清掉所有跟账号走的界面缓存（收藏/追更/预约/推荐列表…） */
+    fun clearAccountScoped() {
+        feedCards = emptyList(); feedPage = null; feedCursor = 0
+        homePage = null; homeCursor = null; homeHeroIndex = 0; homeKey = ""; homeAt = 0L
+        rankCards = emptyList(); rankKey = ""; rankAt = 0L; rankDataAt = 0L
+        newPage = null; newKey = ""; newAt = 0L
+        calDays = emptyList(); calByDay = emptyMap(); calMore = emptyMap(); calAt = 0L; calDate = ""
+        favoriteCards = emptyList(); likeCards = emptyList(); favoriteAt = 0L; likeAt = 0L
+        followCards = emptyList(); followAt = 0L
+        reserveCards = emptyList(); reserveAt = 0L
+        creatorId = ""; creatorProfile = null; creatorCards = emptyList(); creatorAt = 0L
+    }
+
     /** 「列表→详情→返回」状态复用窗口（与安卓 UiMemo.RETURN_TTL_MS 同口径）。 */
     const val RETURN_TTL_MS = 5 * 60_000L
 }

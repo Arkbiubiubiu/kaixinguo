@@ -214,9 +214,26 @@ object Store : AccountState {
             .remove("account_at").remove("account_source").remove("login_csrf")
             .remove("pair_uid").remove("pair_name").remove("pair_code")
             .apply()
-        clearShelfCards()
-        // 2026-12-18：退出/换账号必须清掉上一账号的本机历史与历史版本缓存，否则新账号历史会跟旧的混在一起
-        runCatching { HistoryStore.clearHistory() }
+        clearAccountScopedData()
+    }
+
+    /**
+     * 2026-12-19 换账号总清：所有「跟账号走」的本机数据/缓存。
+     * 入口：clearAccount（退出登录）+ Login.saveAccount / Api.pairFetch / Api.syncAccount（uid 变了时）。
+     */
+    override fun clearAccountScopedData() {
+        runCatching { HistoryStore.clearHistory() }   // 含 history / progress_ / pos_ / lastPos
+        runCatching { ShelfStore.clearAllShelf() }    // 收藏/点赞/追更/预约 集合+卡片+预约时间
+        runCatching {
+            val e = p().edit().remove("follow_badge")
+            p().all.keys.filter { it.startsWith("fb_") }.forEach { e.remove(it) }
+            e.apply()
+        }
+        runCatching { feedBlockedEntries = emptyList() }
+        runCatching { UiMemo.clearAccountScoped() }
+        runCatching { FeedCache.clear() }
+        runCatching { DetailCache.clear() }
+        runCatching { Api.clearListCache() }
         runCatching { Api.resetHistVerCache() }
     }
 

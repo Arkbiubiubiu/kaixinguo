@@ -301,10 +301,10 @@ object LoginApi {
         Store.accountSource = "local"
         Store.accountSyncedAt = System.currentTimeMillis()
         Store.loginCsrf = ""
-        // 2026-12-18：换账号（uid 变了）→ 清掉上一账号遗留的本机历史，避免串号（与 PC saveAccount 同口径）
+        // 2026-12-18：换账号（uid 变了）→ 清掉上一账号遗留的本机数据，避免串号
+        // 2026-12-19：改走统一总清 clearAccountScopedData（历史+书架+追更+缓存）
         if (prevUid.isNotBlank() && uid.isNotBlank() && prevUid != uid) {
-            runCatching { HistoryStore.clearHistory() }
-            runCatching { Api.resetHistVerCache() }
+            runCatching { Store.clearAccountScopedData() }
         }
     }
 

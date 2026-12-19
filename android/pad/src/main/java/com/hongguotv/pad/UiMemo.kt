@@ -124,6 +124,19 @@ object UiMemo {
     var creatorWorks: List<SeriesCard> = emptyList()
     val creatorGrid = LazyGridState(0, 0)
 
+    /** 2026-12-19 换账号：清掉所有跟账号走的界面缓存（列表/详情/收藏/追更/预约…）。 */
+    fun clearAccountScoped() {
+        feedCards = emptyList(); feedPage = null; feedCursor = 0
+        feedFilterIds = emptyList(); feedRecFilterInfo = emptyList()
+        homeCards.clear(); homeKey = ""; homeAt = 0L; homeHasMore = true; homeCursor = null; homeHeroId = ""
+        rankCards.clear(); rankPersons.clear(); rankKey = ""; rankAt = 0L; rankDataAt = 0L
+        newCards.clear(); newKey = ""; newAt = 0L
+        calDays.clear(); calByDay.clear(); calMore.clear(); calAt = 0L; calSelected = ""
+        favoriteCards.clear(); likeCards.clear(); favoriteAt = 0L; likeAt = 0L
+        followCards.clear(); reserveCards.clear(); followAt = 0L; reserveAt = 0L
+        creatorId = ""; creatorAt = 0L; creatorProfile = null; creatorWorks = emptyList()
+    }
+
     /** 「列表→详情→返回」状态复用窗口：超过这个时间才重新拉首屏。 */
     const val RETURN_TTL_MS = 5 * 60_000L
 }

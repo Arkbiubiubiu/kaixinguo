@@ -30,6 +30,12 @@ interface AccountState {
 
     /** 2026-12-18 换账号：清掉本机上一账号遗留的本地历史（防串号）。 */
     fun clearHistory()
+
+    /**
+     * 2026-12-19 换账号总清：清掉所有跟账号走的本地数据/缓存（历史、收藏、点赞、追更、预约、
+     * 追更角标基线、刷剧屏蔽、DetailCache、列表缓存、UiMemo 卡片缓存……）。
+     */
+    fun clearAccountScopedData()
 }
 
 /** 全局装配点：启动时把各端实现挂上来。 */

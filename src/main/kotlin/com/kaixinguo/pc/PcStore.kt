@@ -426,6 +426,35 @@ object PcStore : AccountState {
 
     override fun clearHistory() = PcHistoryStore.clearHistory()
 
+    /**
+     * 2026-12-19 换账号总清：所有「跟账号走」的本机数据/缓存（与安卓同口径）。
+     * 入口：clearAccount + PcLogin.saveAccount / Api.pairFetch / Api.syncAccount（uid 变了时）。
+     */
+    override fun clearAccountScopedData() {
+        runCatching { PcHistoryStore.clearHistory() }
+        val prefixed = listOf("favorite", "like", "follow", "reserve")
+        val ks = props.keys.map { it.toString() }.filter {
+            it in prefixed || it.startsWith("fb_") || it == "feed_blocked"
+        }
+        ks.forEach { props.remove(it) }
+        save()
+        runCatching { PcNoticeStore.clearNotices() }
+        runCatching { PageMemo.clearAccountScoped() }
+        runCatching { com.hongguotv.pad.DetailCache.clear() }
+        runCatching { com.hongguotv.pad.Api.clearListCache() }
+    }
+
+    /** 2026-12-19 退出登录：清账号字段 + 所有账号级本地数据。 */
+    fun clearAccount() {
+        accountCookies = ""
+        accountName = ""
+        accountUid = ""
+        accountSource = ""
+        accountSyncedAt = 0L
+        loginPairCode = ""
+        clearAccountScopedData()
+    }
+
 
     fun toggle(key: String, seriesId: String): Boolean {
         val set = readSet(key)
