@@ -233,7 +233,8 @@
   document.querySelectorAll('.card[data-manifest]').forEach(function (card) {
     var name = card.getAttribute('data-manifest');
     var btn = card.querySelector('a.btn');
-    fetch(name + '?t=' + Date.now(), { cache: 'no-store' })
+    // 静态服务按完整路径找文件，带查询串会 404；用 no-store 绕过缓存即可。
+    fetch(name, { cache: 'no-store' })
       .then(function (r) { if (!r.ok) throw 0; return r.json(); })
       .then(function (m) {
         if (m.versionName) card.querySelector('.v').textContent = m.versionName;
