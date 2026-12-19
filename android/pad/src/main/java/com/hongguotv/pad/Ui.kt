@@ -122,6 +122,8 @@ fun SeriesCardView(
      * 不再画火焰热度和标签——详情页相关推荐按 Windows 版就是这个样式。
      */
     metaLine: String? = null,
+    /** 首页 TV 货架用：卡片更大、标题和信息行更清楚。 */
+    emphasis: Boolean = false,
     onClick: () -> Unit,
 ) {
     Column(
@@ -136,7 +138,7 @@ fun SeriesCardView(
             .clip(RoundedCornerShape(12.dp))
             .background(Panel)
             .clickable { onClick() }
-            .padding(8.dp),
+            .padding(if (emphasis) 10.dp else 8.dp),
     ) {
         Box(
             Modifier
@@ -163,7 +165,7 @@ fun SeriesCardView(
                 Text(
                     card.score,
                     color = Star,
-                    fontSize = 11.sp,
+                    fontSize = if (emphasis) 12.sp else 11.sp,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
@@ -187,7 +189,7 @@ fun SeriesCardView(
                 Text(
                     "${card.episodeCount} 集",
                     color = Color.White,
-                    fontSize = 11.sp,
+                    fontSize = if (emphasis) 12.sp else 11.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     // 半透明小底：很多封面本身就印着「共 96 集」，纯白字压上去会糊成一片
@@ -219,7 +221,7 @@ fun SeriesCardView(
                 Text(
                     statusLabel,
                     color = Color.White,
-                    fontSize = 12.sp,
+                    fontSize = if (emphasis) 13.sp else 12.sp,
                     maxLines = 1,
                     modifier = Modifier
                         .align(Alignment.TopStart)
@@ -236,7 +238,7 @@ fun SeriesCardView(
                         .background(Red, RoundedCornerShape(4.dp))
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                 ) {
-                    Text("待上线", color = Color.White, fontSize = 11.sp)
+                    Text("待上线", color = Color.White, fontSize = if (emphasis) 12.sp else 11.sp)
                 }
             }
         }
@@ -247,8 +249,8 @@ fun SeriesCardView(
         Text(
             card.title,
             color = TextMain,
-            fontSize = 14.sp,
-            lineHeight = 20.sp,
+            fontSize = if (emphasis) 15.sp else 14.sp,
+            lineHeight = if (emphasis) 21.sp else 20.sp,
             minLines = 2,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
@@ -264,8 +266,8 @@ fun SeriesCardView(
             Text(
                 metaLine,
                 color = Color(0x99FFFFFF),
-                fontSize = 11.5.sp,
-                lineHeight = 14.sp,
+                fontSize = if (emphasis) 13.sp else 11.5.sp,
+                lineHeight = if (emphasis) 17.sp else 14.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -281,7 +283,7 @@ fun SeriesCardView(
                 Text(
                     card.playText,
                     color = Warm,
-                    fontSize = 12.sp,
+                    fontSize = if (emphasis) 13.sp else 12.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
                 )
@@ -298,8 +300,8 @@ fun SeriesCardView(
                     Text(
                         tag,
                         color = TextDim,
-                        fontSize = 12.sp,
-                        lineHeight = 12.sp,
+                        fontSize = if (emphasis) 13.sp else 12.sp,
+                        lineHeight = if (emphasis) 13.sp else 12.sp,
                         modifier = Modifier
                             .align(Alignment.CenterVertically)
                             .background(Color(0x0FFFFFFF), RoundedCornerShape(4.dp))

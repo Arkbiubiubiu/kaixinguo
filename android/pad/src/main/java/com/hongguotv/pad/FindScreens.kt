@@ -1,6 +1,7 @@
 package com.hongguotv.pad
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -64,6 +65,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextRange
@@ -211,6 +214,8 @@ fun FindScreen(
     val focusManager = LocalFocusManager.current
     /** 第一个筛选 chip 的焦点请求器：搜索框按 ↓ 直接跳到这里 */
     val chipEntry = remember { FocusRequester() }
+    /** 筛选开关：默认收起时遥控器向下的首选落点 */
+    val filterToggleFocus = remember { FocusRequester() }
     /** 最近搜索/联想首项的焦点请求器：有快捷词时 ↓ 先落到这里，再继续到筛选。 */
     val quickEntry = remember { FocusRequester() }
     // 搜索框自己画焦点框：它不是 clickable，套不到全站那套白色焦点框，
@@ -546,14 +551,19 @@ fun FindScreen(
                                             // 实测：几何搜索从输入框往 ↓ 找不到筛选 chip（chips 在横向滚动容器里，
                                             // 好像自成一个焦点区）。顺序焦点（等价 TAB）不受这个限制，所以用它。
                                             Key.DirectionDown -> {
-                                                val rq = if (quickWords.isNotEmpty()) {
+                                                val quick = if (quickWords.isNotEmpty()) {
                                                     runCatching { quickEntry.requestFocus() }
                                                 } else {
                                                     Result.failure(IllegalStateException())
                                                 }
-                                                val d = if (rq.isSuccess) true else {
-                                                    val r0 = runCatching { chipEntry.requestFocus() }
-                                                    if (r0.isSuccess) true else focusManager.moveFocus(FocusDirection.Down)
+                                                val filter = if (quick.isFailure && showFilter) {
+                                                    runCatching { filterToggleFocus.requestFocus() }
+                                                } else {
+                                                    Result.failure(IllegalStateException())
+                                                }
+                                                val d = if (quick.isSuccess || filter.isSuccess) true else {
+                                                    val chip = runCatching { chipEntry.requestFocus() }
+                                                    if (chip.isSuccess) true else focusManager.moveFocus(FocusDirection.Down)
                                                 }
                                                 val nx = if (!d) focusManager.moveFocus(FocusDirection.Next) else false
                                                 val rt = if (!d && !nx) focusManager.moveFocus(FocusDirection.Right) else false
@@ -624,7 +634,13 @@ fun FindScreen(
                                             } else {
                                                 Result.failure(IllegalStateException())
                                             }
-                                            val r0 = if (quick.isSuccess) quick else runCatching { chipEntry.requestFocus() }
+                                            val filter = if (quick.isFailure && showFilter) {
+                                                runCatching { filterToggleFocus.requestFocus() }
+                                            } else {
+                                                Result.failure(IllegalStateException())
+                                            }
+                                            val r0 = if (quick.isSuccess) quick else if (filter.isSuccess) filter
+                                            else runCatching { chipEntry.requestFocus() }
                                             val r1 = if (r0.isSuccess) true else focusManager.moveFocus(FocusDirection.Down)
                                             val r2 = if (!r1) focusManager.moveFocus(FocusDirection.Next) else false
                                             r1 || r2
@@ -679,7 +695,7 @@ fun FindScreen(
                                                     if (index == 0) Modifier.focusRequester(quickEntry)
                                                     else Modifier
                                                 )
-                                                .height(if (isTv) 44.dp else 36.dp)
+                                                .height(if (isTv) 48.dp else 36.dp)
                                                 .clip(RoundedCornerShape(21.dp))
                                                 .background(PanelHi)
                                                 .border(
@@ -687,6 +703,16 @@ fun FindScreen(
                                                     Color(0x1FFFFFFF),
                                                     RoundedCornerShape(21.dp),
                                                 )
+                                                .onPreviewKeyEvent { event ->
+                                                    if (event.type == KeyEventType.KeyDown &&
+                                                        event.key == Key.DirectionDown
+                                                    ) {
+                                                        runCatching { filterToggleFocus.requestFocus() }
+                                                            .isSuccess || focusManager.moveFocus(FocusDirection.Down)
+                                                    } else {
+                                                        false
+                                                    }
+                                                }
                                                 .clickable { submitSearch(word) }
                                                 .padding(horizontal = 16.dp),
                                             contentAlignment = Alignment.Center,
@@ -705,52 +731,77 @@ fun FindScreen(
                         }
 
                         if (showFilter) {
-                            if (rows.isEmpty()) {
-                                Box(Modifier.fillMaxWidth().height(50.dp), contentAlignment = Alignment.Center) {
-                                    Text("正在获取最新筛选条件…", color = TextDim, fontSize = 13.sp)
-                                }
-                            }
                             // 默认收起：只显示「体裁」一行，点「筛选」再展开全部条件（首屏给卡片留空间）
                             val activeCount = selected.count { it.first != "genre" && it.second.isNotEmpty() }
+                            val customGenre = (selectedMap["genre"] ?: "").let {
+                                it.isNotEmpty() && it != "comic_series"
+                            }
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                val shownRows = if (filtersExpanded) rows else rows.take(1)
-                                shownRows.forEachIndexed { idx, row ->
-                                    FilterGroup(
-                                        label = row.name,
-                                        items = listOf("全部") + row.items.map { it.label },
-                                        ids = listOf("") + row.items.map { it.id },
-                                        selectedId = selectedMap[row.key] ?: "",
-                                        firstFocus = if (idx == 0) chipEntry else null,
-                                        onPick = { id ->
-                                            if (row.key == "genre") {
-                                                selected.clear()
-                                                if (id.isNotEmpty()) selected.add(row.key to id)
-                                            } else {
-                                                selected.removeAll { it.first == row.key }
-                                                if (id.isNotEmpty()) selected.add(row.key to id)
-                                            }
-                                        },
-                                    )
-                                }
-                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        if (filtersExpanded) "收起筛选 ▲"
-                                        else ("筛选 ▾" + if (activeCount > 0) "（已选 $activeCount 项）" else ""),
-                                        color = if (filtersExpanded || activeCount > 0) Red else TextDim,
-                                        fontSize = 13.sp,
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    FilterToggleButton(
+                                        expanded = filtersExpanded,
+                                        activeCount = activeCount,
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .clickable { filtersExpanded = !filtersExpanded }
-                                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                                            .width(if (isTv) 260.dp else 220.dp)
+                                            .focusRequester(filterToggleFocus)
+                                            .onPreviewKeyEvent { event ->
+                                                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                                when (event.key) {
+                                                    Key.DirectionDown -> {
+                                                        val moved = if (rows.isNotEmpty()) {
+                                                            runCatching { chipEntry.requestFocus() }.isSuccess
+                                                        } else {
+                                                            false
+                                                        }
+                                                        moved || focusManager.moveFocus(FocusDirection.Down)
+                                                    }
+                                                    Key.DirectionUp -> {
+                                                        val quick = if (quickWords.isNotEmpty()) {
+                                                            runCatching { quickEntry.requestFocus() }.isSuccess
+                                                        } else {
+                                                            false
+                                                        }
+                                                        quick || focusManager.moveFocus(FocusDirection.Up)
+                                                    }
+                                                    else -> false
+                                                }
+                                            },
+                                        onClick = { filtersExpanded = !filtersExpanded },
                                     )
-                                    Spacer(Modifier.weight(1f))
-                                    if (selected.isNotEmpty()) {
-                                        Text(
-                                            "重置筛选", color = Red, fontSize = 12.sp,
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(6.dp))
-                                                .clickable { selected.clear() }
-                                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                                    if (activeCount > 0 || customGenre) {
+                                        ResetFilterButton { selected.clear() }
+                                    }
+                                }
+
+                                if (rows.isEmpty()) {
+                                    Box(
+                                        Modifier.fillMaxWidth().height(50.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text("正在获取最新筛选条件…", color = TextDim, fontSize = 14.sp)
+                                    }
+                                } else {
+                                    val shownRows = if (filtersExpanded) rows else rows.take(1)
+                                    shownRows.forEachIndexed { idx, row ->
+                                        FilterGroup(
+                                            label = row.name,
+                                            items = listOf("全部") + row.items.map { it.label },
+                                            ids = listOf("") + row.items.map { it.id },
+                                            selectedId = selectedMap[row.key] ?: "",
+                                            firstFocus = if (idx == 0) chipEntry else null,
+                                            onPick = { id ->
+                                                if (row.key == "genre") {
+                                                    selected.clear()
+                                                    if (id.isNotEmpty()) selected.add(row.key to id)
+                                                } else {
+                                                    selected.removeAll { it.first == row.key }
+                                                    if (id.isNotEmpty()) selected.add(row.key to id)
+                                                }
+                                            },
                                         )
                                     }
                                 }
@@ -844,8 +895,8 @@ internal fun FilterGroup(
         Text(
             label,
             color = TextDim,
-            fontSize = 12.sp,
-            modifier = Modifier.width(56.dp).padding(top = 8.dp),
+            fontSize = if (isTv) 14.sp else 12.sp,
+            modifier = Modifier.width(if (isTv) 64.dp else 56.dp).padding(top = 10.dp),
         )
         FlowRow(
             Modifier.weight(1f),
@@ -858,7 +909,7 @@ internal fun FilterGroup(
                 Box(
                     Modifier
                         .then(if (i == 0 && firstFocus != null) Modifier.focusRequester(firstFocus) else Modifier)
-                        .height(if (isTv) 40.dp else 28.dp)
+                        .height(if (isTv) 48.dp else 28.dp)
                         .clip(RoundedCornerShape(8.dp))
                         // 与 PC 一致：选中是红薄底 + 红字 + 细红边，实心红只给动作按钮
                         .background(if (sel) Red.copy(alpha = 0.16f) else Panel)
@@ -868,18 +919,143 @@ internal fun FilterGroup(
                             RoundedCornerShape(8.dp),
                         )
                         .clickable { onPick(if (sel) "" else id) }
-                        .padding(horizontal = if (isTv) 14.dp else 10.dp),
+                        .padding(horizontal = if (isTv) 16.dp else 10.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         text,
                         color = if (sel) Color(0xFFFF6B6D) else TextDim,
-                        fontSize = if (isTv) 14.sp else 12.sp,
+                        fontSize = if (isTv) 15.sp else 12.sp,
                         maxLines = 1,
                     )
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun FilterToggleButton(
+    expanded: Boolean,
+    activeCount: Int,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val isTv = Store.appContext.packageName.contains("nativeapp")
+    var focused by remember { mutableStateOf(false) }
+    val height = if (isTv) 52.dp else 44.dp
+    val active = expanded || activeCount > 0
+    val borderColor = when {
+        focused -> Color.White
+        active -> Red.copy(alpha = 0.9f)
+        else -> Color(0x99FFFFFF)
+    }
+    Box(
+        modifier
+            .height(height)
+            .onFocusChanged { focused = it.isFocused }
+            .clip(RoundedCornerShape(11.dp))
+            .background(if (active) Red.copy(alpha = 0.20f) else Color(0xFF27272F))
+            .border(if (focused) 2.dp else 1.dp, borderColor, RoundedCornerShape(11.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 16.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            FilterGlyph(if (focused || active) Color.White else Color(0xFFE8E8EE))
+            Text(
+                if (expanded) "收起筛选" else "筛选",
+                color = Color.White,
+                fontSize = if (isTv) 16.sp else 15.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+            )
+            if (activeCount > 0) {
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(Red)
+                        .padding(horizontal = 9.dp, vertical = 3.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        "已选 $activeCount 项",
+                        color = Color.White,
+                        fontSize = if (isTv) 13.sp else 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                    )
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            Text(
+                if (expanded) "▲" else "▼",
+                color = Color.White.copy(alpha = 0.85f),
+                fontSize = 14.sp,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ResetFilterButton(onClick: () -> Unit) {
+    val isTv = Store.appContext.packageName.contains("nativeapp")
+    var focused by remember { mutableStateOf(false) }
+    Box(
+        Modifier
+            .height(if (isTv) 48.dp else 42.dp)
+            .onFocusChanged { focused = it.isFocused }
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (focused) Red.copy(alpha = 0.24f) else Panel)
+            .border(
+                if (focused) 2.dp else 1.dp,
+                if (focused) Color.White else Red.copy(alpha = 0.75f),
+                RoundedCornerShape(10.dp),
+            )
+            .clickable { onClick() }
+            .padding(horizontal = 18.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            "重置筛选",
+            color = if (focused) Color.White else Red,
+            fontSize = if (isTv) 15.sp else 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun FilterGlyph(color: Color) {
+    Canvas(Modifier.size(20.dp)) {
+        val stroke = 2.2.dp.toPx()
+        val left = size.width * 0.12f
+        val right = size.width * 0.88f
+        drawLine(
+            color,
+            Offset(left, size.height * 0.25f),
+            Offset(right, size.height * 0.25f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round,
+        )
+        drawLine(
+            color,
+            Offset(left + size.width * 0.14f, size.height * 0.50f),
+            Offset(right - size.width * 0.14f, size.height * 0.50f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round,
+        )
+        drawLine(
+            color,
+            Offset(left + size.width * 0.28f, size.height * 0.75f),
+            Offset(right - size.width * 0.28f, size.height * 0.75f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round,
+        )
     }
 }
 

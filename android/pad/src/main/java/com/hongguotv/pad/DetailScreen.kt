@@ -33,8 +33,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
@@ -44,6 +46,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
@@ -67,14 +70,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import org.json.JSONObject
-
-private data class FreshDetailSnapshot(
-    val detail: SeriesDetail?,
-    val favoriteIds: Set<String>?,
-    val reserveIds: Set<String>?,
-    val remoteHistory: List<JSONObject>?,
-)
 
 /**
  * 详情页（按原版 2.2.1 布局还原）：
@@ -102,7 +97,10 @@ fun DetailScreen(
     var detail by remember(seriesId) { mutableStateOf<SeriesDetail?>(null) }
     var error by remember(seriesId) { mutableStateOf<String?>(null) }
     var loading by remember(seriesId) { mutableStateOf(true) }
-    var statusSyncError by remember(seriesId) { mutableStateOf(false) }
+    var accountStatusLoading by remember(seriesId) { mutableStateOf(Store.loggedIn) }
+    var accountStatusError by remember(seriesId) { mutableStateOf(false) }
+    var statusRetry by remember(seriesId) { mutableStateOf(0) }
+    var introExpanded by remember(seriesId) { mutableStateOf(false) }
     var favorite by remember(seriesId) {
         mutableStateOf(!Store.loggedIn && Store.contains(Store.KEY_FAVORITE, seriesId))
     }
@@ -205,13 +203,14 @@ fun DetailScreen(
     // 这时 requestFocus 会抛「FocusRequester is not initialized」，
     // 被 runCatching 吞掉，表现就是「进页面没有焦点」（第一次就踩了这个）。
     val playFocus = remember { FocusRequester() }
+    var pendingFocusEpisode by remember(seriesId) { mutableStateOf(DetailFocusMemory.take(seriesId)) }
     // 进新剧（seriesId 变化）把详情滚动归 0：UiMemo.detailScroll 是全局的，
     // 可能留着上一部滚到的位置 → 进页就"早滚"。归 0 保证进页从顶部开始、标题可见。
     LaunchedEffect(seriesId) {
         runCatching { UiMemo.detailScroll.scrollTo(0) }
     }
     // 本次进入页面还没补过焦点。**只有补成功了才清**，不是尝试一次就清。
-    var needAutoFocus by remember(seriesId) { mutableStateOf(true) }
+    var needAutoFocus by remember(seriesId) { mutableStateOf(pendingFocusEpisode == null) }
     // 本页（含所有子控件）此刻是否已经有焦点。控制条、选集按钮、侧栏之外的地方
     // 拿到焦点都算；只有「完全没有落点」时才去补。
     var hasAnyFocus by remember(seriesId) { mutableStateOf(false) }
@@ -228,10 +227,21 @@ fun DetailScreen(
             }
         }
     }
+    LaunchedEffect(pendingFocusEpisode) {
+        if (pendingFocusEpisode != null) tab = 0
+    }
+    LaunchedEffect(needAutoFocus) {
+        if (!isTv || !needAutoFocus) return@LaunchedEffect
+        repeat(20) {
+            autoFocusPlay()
+            if (!needAutoFocus || anyFocusNow) return@LaunchedEffect
+            delay(80)
+        }
+    }
     // 兜底轮询：旧焦点释放有一次延迟，onPlaced 那一下可能被挡掉；每 120ms 试一次最多 2.4s。
     LaunchedEffect(seriesId) {
         if (!isTv) return@LaunchedEffect
-        repeat(20) {
+        repeat(40) {
             if (!needAutoFocus || anyFocusNow) return@LaunchedEffect
             autoFocusPlay()
             if (!needAutoFocus || anyFocusNow) return@LaunchedEffect
@@ -243,7 +253,6 @@ fun DetailScreen(
     LaunchedEffect(seriesId, detailRetry) {
         loading = true
         error = null
-        statusSyncError = false
         detail = null
         relatedGroups = emptyList()
         seasons = emptyList()
@@ -253,87 +262,29 @@ fun DetailScreen(
         reviewTotal = 0
         actionMsg = null
 
-        val localFavorite = !Store.loggedIn && Store.contains(Store.KEY_FAVORITE, seriesId)
-        val localReserve = if (Store.loggedIn) emptySet() else Store.ids(Store.KEY_RESERVE).toSet()
-        val snapshot = coroutineScope {
-            val freshDetail = async {
-                withTimeoutOrNull(15_000L) {
-                    runInterruptible(Dispatchers.IO) {
-                        runCatching { Api.fetchSeriesDetailFresh(seriesId) }.getOrNull()
-                    }
-                }
+        val d = withTimeoutOrNull(15_000L) {
+            runInterruptible(Dispatchers.IO) {
+                runCatching { Api.fetchSeriesDetailFresh(seriesId) }.getOrNull()
             }
-            val freshFavoriteIds = async {
-                if (Store.loggedIn) {
-                    withTimeoutOrNull(15_000L) {
-                        runInterruptible(Dispatchers.IO) {
-                            runCatching { Api.shelfIdsOrNull() }.getOrNull()
-                        }
-                    }
-                } else if (localFavorite) {
-                    setOf(seriesId)
-                } else {
-                    emptySet()
-                }
-            }
-            val freshReserveIds = async {
-                if (Store.loggedIn) {
-                    withTimeoutOrNull(15_000L) {
-                        runInterruptible(Dispatchers.IO) {
-                            runCatching { Api.reserveIdsOrNull() }.getOrNull()
-                        }
-                    }
-                } else {
-                    localReserve
-                }
-            }
-            val freshHistory = async {
-                if (Store.loggedIn) {
-                    withTimeoutOrNull(15_000L) {
-                        runInterruptible(Dispatchers.IO) {
-                            runCatching { Api.officialHistory(1) }.getOrNull()
-                        }
-                    }
-                } else {
-                    null
-                }
-            }
-            FreshDetailSnapshot(
-                detail = freshDetail.await(),
-                favoriteIds = freshFavoriteIds.await(),
-                reserveIds = freshReserveIds.await(),
-                remoteHistory = freshHistory.await(),
-            )
         }
-        val d = snapshot.detail
-        if (Store.loggedIn && (snapshot.favoriteIds == null || snapshot.reserveIds == null)) {
-            statusSyncError = true
-            error = "收藏/预约状态没同步出来（网络问题）"
+        if (d == null) {
+            error = "详情没加载出来（网络问题）"
             loading = false
             return@LaunchedEffect
         }
-        val freshFavoriteIds = snapshot.favoriteIds.orEmpty()
-        val freshReserveIds = snapshot.reserveIds.orEmpty()
         detail = d
-        favorite = seriesId in freshFavoriteIds
-        followed = d?.followed ?: (!Store.loggedIn && Store.contains(Store.KEY_FOLLOW, seriesId))
-        reservedIds = if (d?.onlineSubscribed == true && seriesId !in freshReserveIds) {
-            freshReserveIds + seriesId
-        } else {
-            freshReserveIds
-        }
-        snapshot.remoteHistory?.takeIf { it.isNotEmpty() }?.let { Store.mergeHistory(it) }
-
-        // ---- 先把页面画出来 ----
+        followed = if (Store.loggedIn) d.followed else Store.contains(Store.KEY_FOLLOW, seriesId)
         resumeIdx = Store.progress(seriesId)
-        d?.let { fresh ->
-            val card = cardOf(fresh)
-            Store.setCard(Store.KEY_FAVORITE, card, seriesId in freshFavoriteIds)
-            Store.setCard(Store.KEY_RESERVE, card, seriesId in reservedIds)
-            Store.setCard(Store.KEY_FOLLOW, card, fresh.followed)
-            Store.setCard(Store.KEY_LIKE, card, fresh.hasDigg)
+        if (d.onlineSubscribed && seriesId !in reservedIds) {
+            reservedIds = reservedIds + seriesId
         }
-        error = if (d == null) "详情没加载出来（网络问题）" else null
+        if (!Store.loggedIn || (!accountStatusLoading && !accountStatusError)) {
+            val card = cardOf(d)
+            Store.setCard(Store.KEY_FAVORITE, card, favorite)
+            Store.setCard(Store.KEY_RESERVE, card, seriesId in reservedIds)
+            Store.setCard(Store.KEY_FOLLOW, card, followed)
+            Store.setCard(Store.KEY_LIKE, card, d.hasDigg)
+        }
         loading = false
 
         // 详情页打开就预热前 2 集：VVC 集会在服务端后台转码，
@@ -360,7 +311,7 @@ fun DetailScreen(
         launch {
             seasons = runInterruptible(Dispatchers.IO) {
                 val own = runCatching { SeasonService.list(seriesId) }.getOrDefault(emptyList())
-                if (own.isEmpty() || d == null) {
+                if (own.isEmpty()) {
                     own
                 } else {
                     // 有些剧在平台上是两套独立合集，各自只收录一部分季（第一套有 1/3/4/5/6，
@@ -380,15 +331,66 @@ fun DetailScreen(
         }
     }
 
-    if (statusSyncError) {
-        Box(Modifier.fillMaxSize()) {
-            StatusBox(
-                loading = false,
-                error = error ?: "账号状态没同步出来（网络问题）",
-                onRetry = { statusSyncError = false; loading = true; detailRetry++ },
-            )
+    LaunchedEffect(seriesId, statusRetry) {
+        if (!Store.loggedIn) {
+            favorite = Store.contains(Store.KEY_FAVORITE, seriesId)
+            followed = Store.contains(Store.KEY_FOLLOW, seriesId)
+            reservedIds = Store.ids(Store.KEY_RESERVE).toSet()
+            accountStatusError = false
+            accountStatusLoading = false
+            return@LaunchedEffect
         }
-        return
+        accountStatusLoading = true
+        accountStatusError = false
+        val (freshFavoriteIds, freshReserveIds) = coroutineScope {
+            val favorites = async {
+                withTimeoutOrNull(15_000L) {
+                    runInterruptible(Dispatchers.IO) {
+                        runCatching { Api.shelfIdsOrNull() }.getOrNull()
+                    }
+                }
+            }
+            val reserves = async {
+                withTimeoutOrNull(15_000L) {
+                    runInterruptible(Dispatchers.IO) {
+                        runCatching { Api.reserveIdsOrNull() }.getOrNull()
+                    }
+                }
+            }
+            favorites.await() to reserves.await()
+        }
+        if (freshFavoriteIds == null || freshReserveIds == null) {
+            accountStatusError = true
+            accountStatusLoading = false
+            return@LaunchedEffect
+        }
+        favorite = seriesId in freshFavoriteIds
+        reservedIds = if (detail?.onlineSubscribed == true && seriesId !in freshReserveIds) {
+            freshReserveIds + seriesId
+        } else {
+            freshReserveIds
+        }
+        accountStatusLoading = false
+        detail?.let { fresh ->
+            val card = cardOf(fresh)
+            Store.setCard(Store.KEY_FAVORITE, card, favorite)
+            Store.setCard(Store.KEY_RESERVE, card, seriesId in reservedIds)
+            Store.setCard(Store.KEY_FOLLOW, card, followed)
+            Store.setCard(Store.KEY_LIKE, card, fresh.hasDigg)
+        }
+    }
+
+    LaunchedEffect(seriesId) {
+        if (!Store.loggedIn) return@LaunchedEffect
+        val remoteHistory = withTimeoutOrNull(15_000L) {
+            runInterruptible(Dispatchers.IO) {
+                runCatching { Api.officialHistory(1) }.getOrNull()
+            }
+        }
+        if (!remoteHistory.isNullOrEmpty()) {
+            Store.mergeHistory(remoteHistory)
+            Store.progress(seriesId).takeIf { it > 0 }?.let { resumeIdx = it }
+        }
     }
 
     val d = detail
@@ -411,6 +413,7 @@ fun DetailScreen(
     val resumePosition = if (resumeRow?.optInt("episode", 0) == resumeIndex) {
         resumeRow.optLong("positionMs", 0L)
     } else 0L
+    val statusReady = !Store.loggedIn || (!accountStatusLoading && !accountStatusError)
     val metaLine = listOfNotNull(
         // 评分优先用剧评接口的（PC 同源）；detail 的 score 只作兜底
         (reviewScore.ifEmpty { d.score }).takeIf { it.isNotBlank() && it != "0" }?.let { s ->
@@ -464,24 +467,23 @@ fun DetailScreen(
             Modifier.fillMaxWidth().padding(start = 16.dp, end = 24.dp, top = 12.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                "←",
-                color = TextMain,
-                fontSize = 18.sp,
+            Box(
                 modifier = Modifier
+                    .height(48.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Panel)
                     .onFocusChanged { if (it.isFocused) detailScrollTop() }
                     .clickable { onBack() }
-                    .padding(horizontal = 8.dp, vertical = 2.dp),
-            )
-            Spacer(Modifier.width(4.dp))
-            Text(
-                "返回",
-                color = TextDim,
-                fontSize = 14.sp,
-                modifier = Modifier
-                    .clickable { onBack() }
-                    .padding(vertical = 2.dp),
-            )
+                    .padding(horizontal = 16.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    "← 返回",
+                    color = TextMain,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
         }
 
         // ---------- 整页一个滚动容器：封面/标题/按钮排/简介/选集/相关 全在同一滚动流，上下一齐浮 ----------
@@ -616,9 +618,31 @@ fun DetailScreen(
                         Text(
                             d.intro,
                             color = TextDim,
-                            fontSize = 21.sp,
-                            lineHeight = 32.sp,
+                            fontSize = 17.sp,
+                            lineHeight = 26.sp,
+                            maxLines = if (introExpanded) Int.MAX_VALUE else 2,
+                            overflow = TextOverflow.Ellipsis,
                         )
+                        if (d.intro.length > 46) {
+                            Spacer(Modifier.height(6.dp))
+                            Box(
+                                Modifier
+                                    .height(48.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(PanelHi)
+                                    .onFocusChanged { if (it.isFocused) detailScrollTop() }
+                                    .clickable { introExpanded = !introExpanded }
+                                    .padding(horizontal = 16.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    if (introExpanded) "收起简介 ▲" else "展开完整简介 ▼",
+                                    color = TextMain,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            }
+                        }
                         Spacer(Modifier.height(10.dp))
                     }
                     // 出品方（PC 同款：**横排小卡**——圆形小头像 + 名字 + 「出品方」，
@@ -664,59 +688,71 @@ fun DetailScreen(
                      */
                     if (d.upcoming) {
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Box(
-                                Modifier
-                                    .height(40.dp)
-                                    .focusRequester(playFocus)
-                                    .onPlaced { autoFocusPlay() }
-                                    .onFocusChanged { if (it.isFocused) detailScrollTop() }
-                                    .clickable { cardOf(d)?.let { toggleReserveOnCard(it) } }
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(if (seriesId in reservedIds) PanelHi else Red)
-                                    .padding(horizontal = 18.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    if (seriesId in reservedIds) "✓ 已预约 · 上线提醒" else "＋ 预约上线提醒",
-                                    color = if (seriesId in reservedIds) TextDim else Color.White,
-                                    fontSize = 17.sp,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                            }
-                            MetaChip(if (favorite) "★ 已收藏" else "☆ 收藏", active = favorite, activeColor = Star, onFocused = { detailScrollTop() }) {
-                                val next = !favorite
-                                favorite = next
-                                Store.toggleCard(Store.KEY_FAVORITE, cardOf(d))
-                                scope.launch {
-                                    // 和下面的正式分支保持一致：写失败要回滚并说明原因，
-                                    // 不然未登录时界面照样显示「已收藏」，其实没写上去
-                                    val ok = runInterruptible(Dispatchers.IO) {
-                                        runCatching { ShelfRepository.toggle(ShelfKind.Favorite, seriesId, next) }
-                                            .getOrDefault(false)
+                            when {
+                                statusReady -> {
+                                    Box(
+                                        Modifier
+                                            .height(48.dp)
+                                            .focusRequester(playFocus)
+                                            .onPlaced { autoFocusPlay() }
+                                            .onFocusChanged { if (it.isFocused) detailScrollTop() }
+                                            .clickable { toggleReserveOnCard(cardOf(d)) }
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(if (seriesId in reservedIds) PanelHi else Red)
+                                            .padding(horizontal = 18.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            if (seriesId in reservedIds) "✓ 已预约 · 上线提醒" else "＋ 预约上线提醒",
+                                            color = if (seriesId in reservedIds) TextDim else Color.White,
+                                            fontSize = 17.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        )
                                     }
-                                    if (!ok) withContext(Dispatchers.Main) {
-                                        favorite = !next
+                                    MetaChip(if (favorite) "★ 已收藏" else "☆ 收藏", active = favorite, activeColor = Star, onFocused = { detailScrollTop() }) {
+                                        val next = !favorite
+                                        favorite = next
                                         Store.toggleCard(Store.KEY_FAVORITE, cardOf(d))
-                                        actionMsg = if (Store.loggedIn) {
-                                            "收藏没同步成功，检查网络后重试"
-                                        } else {
-                                            "未登录，收藏只保存在本机"
+                                        scope.launch {
+                                            val ok = runInterruptible(Dispatchers.IO) {
+                                                runCatching { ShelfRepository.toggle(ShelfKind.Favorite, seriesId, next) }
+                                                    .getOrDefault(false)
+                                            }
+                                            if (!ok) withContext(Dispatchers.Main) {
+                                                favorite = !next
+                                                Store.toggleCard(Store.KEY_FAVORITE, cardOf(d))
+                                                actionMsg = if (Store.loggedIn) {
+                                                    "收藏没同步成功，检查网络后重试"
+                                                } else {
+                                                    "未登录，收藏只保存在本机"
+                                                }
+                                            }
                                         }
                                     }
                                 }
+                                accountStatusLoading -> StatusChipPlaceholder("正在同步预约与收藏状态…")
+                                else -> MetaChip(
+                                    "预约/收藏状态未同步 · 重试",
+                                    active = true,
+                                    activeColor = Warm,
+                                    onFocused = { detailScrollTop() },
+                                ) { statusRetry++ }
                             }
                         }
                     } else Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Box(
                             Modifier
-                                .height(40.dp)
+                                .height(48.dp)
                                 // focusRequester 必须在 clickable 外层（clickable 内部才是 focusTarget）
                                 .focusRequester(playFocus)
                                 // 主按钮第一次真正上屏时给一次焦点（进页焦点=继续看）
                                 .onPlaced { autoFocusPlay() }
                                 .onFocusChanged { if (it.isFocused) detailScrollTop() }
                                 // clickable 在外、clip 在内：焦点框画在 clickable 层，不会被圆角裁掉
-                                .clickable { onPlay(seriesId, resumeIndex, resumePosition) }
+                                .clickable {
+                                    DetailFocusMemory.remember(seriesId, resumeIndex)
+                                    onPlay(seriesId, resumeIndex, resumePosition)
+                                }
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(Red)
                                 .padding(horizontal = 18.dp),
@@ -729,35 +765,46 @@ fun DetailScreen(
                                 fontWeight = FontWeight.Bold,
                             )
                         }
-                        MetaChip(if (favorite) "★ 已收藏" else "☆ 收藏", active = favorite, activeColor = Star, onFocused = { detailScrollTop() }) {
-                            val next = !favorite
-                            favorite = next
-                            Store.toggleCard(Store.KEY_FAVORITE, cardOf(d))
-                            scope.launch {
-                                val ok = runInterruptible(Dispatchers.IO) {
-                                    runCatching { ShelfRepository.toggle(ShelfKind.Favorite, seriesId, next) }.getOrDefault(false)
-                                }
-                                if (!ok) withContext(Dispatchers.Main) {
-                                    favorite = !next
+                        when {
+                            statusReady -> {
+                                MetaChip(if (favorite) "★ 已收藏" else "☆ 收藏", active = favorite, activeColor = Star, onFocused = { detailScrollTop() }) {
+                                    val next = !favorite
+                                    favorite = next
                                     Store.toggleCard(Store.KEY_FAVORITE, cardOf(d))
-                                    actionMsg = if (Store.loggedIn) "收藏没同步成功，检查网络后重试" else "未登录，收藏只保存在本机"
+                                    scope.launch {
+                                        val ok = runInterruptible(Dispatchers.IO) {
+                                            runCatching { ShelfRepository.toggle(ShelfKind.Favorite, seriesId, next) }.getOrDefault(false)
+                                        }
+                                        if (!ok) withContext(Dispatchers.Main) {
+                                            favorite = !next
+                                            Store.toggleCard(Store.KEY_FAVORITE, cardOf(d))
+                                            actionMsg = if (Store.loggedIn) "收藏没同步成功，检查网络后重试" else "未登录，收藏只保存在本机"
+                                        }
+                                    }
                                 }
-                            }
-                        }
-                        MetaChip(if (followed) "♥ 已追更" else "♡ 追更", active = followed, activeColor = Color(0xFFFF4D4F), onFocused = { detailScrollTop() }) {
-                            val next = !followed
-                            followed = next
-                            Store.toggleCard(Store.KEY_FOLLOW, cardOf(d))
-                            scope.launch {
-                                val ok = runInterruptible(Dispatchers.IO) {
-                                    runCatching { ShelfRepository.toggle(ShelfKind.Follow, seriesId, next) }.getOrDefault(false)
-                                }
-                                if (!ok) withContext(Dispatchers.Main) {
-                                    followed = !next
+                                MetaChip(if (followed) "♥ 已追更" else "♡ 追更", active = followed, activeColor = Color(0xFFFF4D4F), onFocused = { detailScrollTop() }) {
+                                    val next = !followed
+                                    followed = next
                                     Store.toggleCard(Store.KEY_FOLLOW, cardOf(d))
-                                    actionMsg = if (Store.loggedIn) "追更没同步成功，检查网络后重试" else "未登录，追更只保存在本机"
+                                    scope.launch {
+                                        val ok = runInterruptible(Dispatchers.IO) {
+                                            runCatching { ShelfRepository.toggle(ShelfKind.Follow, seriesId, next) }.getOrDefault(false)
+                                        }
+                                        if (!ok) withContext(Dispatchers.Main) {
+                                            followed = !next
+                                            Store.toggleCard(Store.KEY_FOLLOW, cardOf(d))
+                                            actionMsg = if (Store.loggedIn) "追更没同步成功，检查网络后重试" else "未登录，追更只保存在本机"
+                                        }
+                                    }
                                 }
                             }
+                            accountStatusLoading -> StatusChipPlaceholder("正在同步收藏与追更状态…")
+                            else -> MetaChip(
+                                "收藏/追更状态未同步 · 重试",
+                                active = true,
+                                activeColor = Warm,
+                                onFocused = { detailScrollTop() },
+                            ) { statusRetry++ }
                         }
                     }
                 }
@@ -785,42 +832,46 @@ fun DetailScreen(
                             val label = (if (s.index > 0) "第 ${s.index} 季" else s.title) +
                                 (if (s.count > 0) " · ${s.count} 集" else "")
                             if (cur) {
-                                // 当前季：高亮、不可点、也不作为焦点陷阱（不加 clickable/focusable）
-                                Box(
-                                    Modifier
-                                        .height(34.dp)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(Red.copy(alpha = 0.16f))
-                                        .border(1.dp, Red.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
-                                        .padding(horizontal = 16.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(label, color = Color(0xFFFF6B6D), fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                                }
+                                EpisodeChoiceChip(
+                                    text = label,
+                                    selected = true,
+                                    enabled = false,
+                                    onClick = {},
+                                )
                             } else if (s.count <= 0) {
-                                // 未上线的季（count=0）：做成一个整体 chip，文字直接体现预约状态，
-                                // 点击即切换预约。之前是把「胶囊+预约按钮」并排塞进 FlowRow，
-                                // 横向空间不够时按钮被挤没/显示不全。现在单 chip 自洽、不溢出。
-                                val reservedThis = reservedIds.contains(s.seriesId)
-                                TvChip(
-                                    label + (if (reservedThis) " · 已预约" else " · 预约"),
-                                    selected = reservedThis,
-                                ) {
-                                    toggleReserveOnCard(
-                                        SeriesCard(
-                                            seriesId = s.seriesId,
-                                            title = s.title,
-                                            cover = s.cover,
-                                            episodeCount = s.count,
-                                            season = s.index.takeIf { it > 0 }?.toString(),
-                                            fromOther = s.fromOther,
-                                            upcoming = true,
-                                        )
+                                if (statusReady) {
+                                    val reservedThis = reservedIds.contains(s.seriesId)
+                                    EpisodeChoiceChip(
+                                        text = label + (if (reservedThis) " · 已预约" else " · 预约"),
+                                        selected = reservedThis,
+                                        onClick = {
+                                            toggleReserveOnCard(
+                                                SeriesCard(
+                                                    seriesId = s.seriesId,
+                                                    title = s.title,
+                                                    cover = s.cover,
+                                                    episodeCount = s.count,
+                                                    season = s.index.takeIf { it > 0 }?.toString(),
+                                                    fromOther = s.fromOther,
+                                                    upcoming = true,
+                                                )
+                                            )
+                                        },
+                                    )
+                                } else {
+                                    EpisodeChoiceChip(
+                                        text = label + if (accountStatusLoading) " · 预约状态同步中" else " · 预约状态未同步",
+                                        selected = false,
+                                        enabled = false,
+                                        onClick = {},
                                     )
                                 }
                             } else {
-                                // 已上线的其它季：可点击/可遥控器聚焦 → 换季（复用当前详情层，不堆栈）
-                                TvChip(label, selected = false) { onOpenSeason(s.seriesId) }
+                                EpisodeChoiceChip(
+                                    text = label,
+                                    selected = false,
+                                    onClick = { onOpenSeason(s.seriesId) },
+                                )
                             }
                         }
                     }
@@ -852,11 +903,22 @@ fun DetailScreen(
             Spacer(Modifier.height(12.dp))
 
             when (tab) {
-                0 -> EpisodeGrid(
-                    episodes = episodes,
-                    activeIndex = resumeIndex - 1,
-                    onPick = { i -> onPlay(seriesId, i + 1, 0L) },
-                )
+                0 -> androidx.compose.runtime.key(seriesId) {
+                    EpisodeGrid(
+                        episodes = episodes,
+                        activeIndex = resumeIndex - 1,
+                        focusEpisode = pendingFocusEpisode,
+                        onFocusConsumed = { pendingFocusEpisode = null },
+                        onFocusUnavailable = {
+                            pendingFocusEpisode = null
+                            needAutoFocus = true
+                        },
+                        onPick = { i ->
+                            DetailFocusMemory.remember(seriesId, i + 1)
+                            onPlay(seriesId, i + 1, 0L)
+                        },
+                    )
+                }
                 1 -> ReviewsBlock(
                     reviews, reviewScore, reviewScoreCount,
                     canPost = Store.loggedIn,
@@ -888,6 +950,8 @@ fun DetailScreen(
                     RelatedBlock(
                         groups = relatedGroups,
                         reservedIds = reservedIds,
+                        reservationStatusReady = statusReady,
+                        reservationStatusLoading = accountStatusLoading,
                         onOpen = onOpen,
                         onReserve = { toggleReserveOnCard(it) },
                     )
@@ -928,10 +992,11 @@ private fun TabTitle(text: String, selected: Boolean, onClick: () -> Unit) {
     // PC 同款：外框由调用处提供（Panel），选中项是**更亮一档的 PanelHi 胶囊**。
     Box(
         Modifier
+            .height(48.dp)
             .clip(RoundedCornerShape(8.dp))
             .background(if (selected) PanelHi else Color.Transparent)
             .clickable { onClick() }
-            .padding(horizontal = 16.dp, vertical = 7.dp),
+            .padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -940,6 +1005,21 @@ private fun TabTitle(text: String, selected: Boolean, onClick: () -> Unit) {
             fontSize = if (selected) 18.sp else 17.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
         )
+    }
+}
+
+@Composable
+private fun StatusChipPlaceholder(text: String) {
+    Box(
+        Modifier
+            .height(48.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(Panel)
+            .border(1.dp, Color(0x22FFFFFF), RoundedCornerShape(8.dp))
+            .padding(horizontal = 16.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text, color = TextDim, fontSize = 16.sp)
     }
 }
 
@@ -955,11 +1035,11 @@ private fun MetaChip(
     // 追更/点赞激活 = 红（text-hot）。未激活保持中性 PanelHi。
     Box(
         Modifier
-            .height(40.dp)
+            .height(48.dp)
             .clip(RoundedCornerShape(8.dp))
             .background(if (active) activeColor.copy(alpha = 0.16f) else PanelHi)
-            .clickable { onClick() }
             .onFocusChanged { if (it.isFocused) onFocused() }
+            .clickable { onClick() }
             .padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -972,72 +1052,274 @@ private fun MetaChip(
     }
 }
 
-/** 选集：**与 PC 完全同款**的宽格子（序号 + 「第N集」+ 时长），一行 5 个。
- *  PC 的选集格是 [序号 32px + 第N集 + 右对齐时长] 的定宽结构、最多 5 列；
- *  原来 TV 是纯数字一行 17 个（原版口径），信息只有序号，与 PC 差异明显。 */
+private const val EPISODE_PAGE_SIZE = 50
+
+/**
+ * TV 选集：每页最多 50 集，带分段与快速跳集；不再把 500 集一次性铺进页面。
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun EpisodeGrid(episodes: List<Episode>, activeIndex: Int, onPick: (Int) -> Unit) {
-    // 500 多集一次性组合会明显卡一下：分批渲染，每次「展开更多」只多排 120 集，避免瞬间卡死
-    var shown by remember(episodes.size) { mutableStateOf(minOf(episodes.size, 60)) }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        episodes.indices.take(shown).chunked(5).forEach { row ->
+private fun EpisodeGrid(
+    episodes: List<Episode>,
+    activeIndex: Int,
+    focusEpisode: Int? = null,
+    onFocusConsumed: () -> Unit = {},
+    onFocusUnavailable: () -> Unit = {},
+    onPick: (Int) -> Unit,
+) {
+    val total = episodes.size
+    val pageCount = (total + EPISODE_PAGE_SIZE - 1) / EPISODE_PAGE_SIZE
+    val initialPage = if (total == 0) 0 else {
+        (activeIndex.coerceAtLeast(0) / EPISODE_PAGE_SIZE).coerceIn(0, pageCount - 1)
+    }
+    var page by remember(total) { mutableStateOf(initialPage) }
+    var jumpText by remember(total) {
+        mutableStateOf(if (total == 0) "" else (initialPage * EPISODE_PAGE_SIZE + 1).coerceAtMost(total).toString())
+    }
+    var jumpFocused by remember { mutableStateOf(false) }
+    var anchorFocused by remember(focusEpisode) { mutableStateOf(false) }
+    val anchorFocus = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val isTv = Store.appContext.packageName.endsWith("nativeapp")
+
+    fun pageOf(episodeOneBased: Int): Int =
+        ((episodeOneBased - 1).coerceAtLeast(0) / EPISODE_PAGE_SIZE).coerceIn(0, maxOf(0, pageCount - 1))
+
+    LaunchedEffect(activeIndex, total) {
+        if (total > 0 && activeIndex >= 0) {
+            val target = pageOf(activeIndex + 1)
+            page = target
+            jumpText = (activeIndex + 1).coerceIn(1, total).toString()
+        }
+    }
+
+    LaunchedEffect(focusEpisode, total) {
+        if (focusEpisode != null && focusEpisode !in 1..total) {
+            onFocusUnavailable()
+        }
+    }
+
+    LaunchedEffect(focusEpisode, total) {
+        val target = focusEpisode?.takeIf { it in 1..total } ?: return@LaunchedEffect
+        page = pageOf(target)
+        delay(60)
+        repeat(20) {
+            runCatching { anchorFocus.requestFocus() }
+            delay(40)
+            if (anchorFocused) {
+                onFocusConsumed()
+                return@LaunchedEffect
+            }
+        }
+        onFocusUnavailable()
+    }
+
+    LaunchedEffect(jumpFocused) {
+        if (jumpFocused) keyboardController?.show()
+        else if (isTv) keyboardController?.hide()
+    }
+
+    fun setPage(next: Int) {
+        if (pageCount == 0) return
+        val safe = next.coerceIn(0, pageCount - 1)
+        page = safe
+        jumpText = (safe * EPISODE_PAGE_SIZE + 1).coerceAtMost(total).toString()
+    }
+
+    fun adjustJump(delta: Int) {
+        if (total == 0) return
+        val base = jumpText.trim().toIntOrNull() ?: (activeIndex + 1)
+        jumpText = (base + delta).coerceIn(1, total).toString()
+    }
+
+    val jumpEpisode = jumpText.trim().toIntOrNull()?.coerceIn(1, total)
+    val start = page * EPISODE_PAGE_SIZE
+    val endExclusive = minOf(total, start + EPISODE_PAGE_SIZE)
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (pageCount > 1) {
+            val firstEpisode = start + 1
+            val lastEpisode = endExclusive.coerceAtLeast(firstEpisode)
+            Text(
+                if (firstEpisode == lastEpisode) "选集分段 · 当前显示第 $firstEpisode 集"
+                else "选集分段 · 当前显示第 $firstEpisode–$lastEpisode 集",
+                color = TextDim,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                repeat(pageCount) { p ->
+                    val from = p * EPISODE_PAGE_SIZE + 1
+                    val to = minOf(total, (p + 1) * EPISODE_PAGE_SIZE)
+                    EpisodeChoiceChip(
+                        text = if (from == to) "$from 集" else "$from–$to 集",
+                        selected = p == page,
+                        onClick = { setPage(p) },
+                    )
+                }
+            }
+        }
+
+        if (total > 0) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text("快速跳集", color = TextMain, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                EpisodeStepButton("−10 集") { adjustJump(-10) }
+                Box(
+                    Modifier
+                        .width(96.dp)
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (jumpFocused) PanelHi else Panel)
+                        .border(
+                            1.dp,
+                            if (jumpFocused) Red else Color(0x33FFFFFF),
+                            RoundedCornerShape(8.dp),
+                        )
+                        .padding(horizontal = 12.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    BasicTextField(
+                        value = jumpText,
+                        onValueChange = { raw ->
+                            val digits = raw.filter(Char::isDigit).take(4)
+                            jumpText = digits
+                        },
+                        modifier = Modifier.fillMaxWidth().onFocusChanged { jumpFocused = it.isFocused },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        textStyle = TextStyle(
+                            color = TextMain,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        ),
+                        cursorBrush = SolidColor(Red),
+                        decorationBox = { inner ->
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { inner() }
+                        },
+                    )
+                }
+                Text("集", color = TextDim, fontSize = 16.sp)
+                EpisodeStepButton("+10 集") { adjustJump(10) }
+                EpisodeChoiceChip(
+                    text = if (jumpEpisode != null) "跳到第 $jumpEpisode 集" else "输入集数",
+                    selected = jumpEpisode != null,
+                    enabled = jumpEpisode != null,
+                    onClick = { jumpEpisode?.let { onPick(it - 1) } },
+                )
+            }
+        }
+
+        (start until endExclusive).chunked(5).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 row.forEach { i ->
                     val ep = episodes[i]
                     val active = i == activeIndex
+                    val anchor = focusEpisode == i + 1
+                    val modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .then(
+                            if (anchor) {
+                                Modifier
+                                    .focusRequester(anchorFocus)
+                                    .onFocusChanged { anchorFocused = it.isFocused }
+                            } else {
+                                Modifier
+                            }
+                        )
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (active) Red else PanelHi)
+                        .clickable { onPick(i) }
+                        .padding(horizontal = 12.dp)
                     Row(
-                        Modifier
-                            .weight(1f)
-                            .height(44.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (active) Red else PanelHi)
-                            .clickable { onPick(i) }
-                            .padding(horizontal = 12.dp),
+                        modifier,
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        // 序号（定宽，与 PC 的 w-8 同构）
                         Text(
                             "${i + 1}",
                             color = if (active) Color.White else TextDim,
-                            fontSize = 13.sp,
+                            fontSize = 14.sp,
                             fontWeight = FontWeight.Bold,
-                            modifier = Modifier.width(26.dp),
+                            modifier = Modifier.width(28.dp),
                             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                         )
                         Text(
                             "第${i + 1}集",
                             color = if (active) Color.White else TextMain,
-                            fontSize = 14.sp,
+                            fontSize = 15.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
-                        // 时长（与 PC 同款右对齐；0 表示上游没给，不占位）
                         if (ep.duration > 0) {
                             Text(
                                 fmtTime(ep.duration.toLong() * 1000),
                                 color = if (active) Color(0xCCFFFFFF) else TextDim,
-                                fontSize = 11.sp,
+                                fontSize = 12.sp,
                             )
                         }
                     }
                 }
-                // 末行补齐空位，保持格子等宽
                 repeat(5 - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
-        if (shown < episodes.size) {
-            Box(
-                Modifier.fillMaxWidth().height(44.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(PanelHi)
-                    .clickable { shown = minOf(episodes.size, shown + 120) },
-                contentAlignment = Alignment.Center,
-            ) {
-                Text("展开更多（还有 ${episodes.size - shown} 集）", color = TextDim, fontSize = 14.sp)
-            }
-        }
+    }
+}
+
+@Composable
+private fun EpisodeChoiceChip(
+    text: String,
+    selected: Boolean,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    Box(
+        Modifier
+            .height(48.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (selected) Red.copy(alpha = 0.16f) else PanelHi)
+            .border(
+                1.dp,
+                if (selected) Red.copy(alpha = 0.55f) else Color(0x22FFFFFF),
+                RoundedCornerShape(8.dp),
+            )
+            .clickable(enabled = enabled) { onClick() }
+            .padding(horizontal = 16.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text,
+            color = when {
+                selected -> Color(0xFFFF6B6D)
+                !enabled -> TextDim.copy(alpha = 0.55f)
+                else -> TextMain
+            },
+            fontSize = 16.sp,
+            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+        )
+    }
+}
+
+@Composable
+private fun EpisodeStepButton(text: String, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .height(48.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(PanelHi)
+            .clickable { onClick() }
+            .padding(horizontal = 14.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text, color = TextMain, fontSize = 16.sp, fontWeight = FontWeight.Medium)
     }
 }
 
@@ -1154,6 +1436,8 @@ private fun ReviewsBlock(
 private fun RelatedBlock(
     groups: List<RelatedGroup>,
     reservedIds: Set<String> = emptySet(),
+    reservationStatusReady: Boolean = true,
+    reservationStatusLoading: Boolean = false,
     onOpen: (String) -> Unit,
     onReserve: (SeriesCard) -> Unit = {},
 ) {
@@ -1201,10 +1485,28 @@ private fun RelatedBlock(
                             // 待上线的季：卡片**下方**一个独立按钮（TV 遥控器要能单独选中）
                             if (card.upcoming) {
                                 Spacer(Modifier.height(6.dp))
-                                ReserveButton(
-                                    reserved = reservedIds.contains(card.seriesId),
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) { onReserve(card) }
+                                if (reservationStatusReady) {
+                                    ReserveButton(
+                                        reserved = reservedIds.contains(card.seriesId),
+                                        height = 48.dp,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) { onReserve(card) }
+                                } else {
+                                    Box(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(Panel),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            if (reservationStatusLoading) "预约状态同步中…" else "预约状态未同步",
+                                            color = TextDim,
+                                            fontSize = 14.sp,
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -1224,3 +1526,26 @@ private fun cardOf(d: SeriesDetail): SeriesCard = SeriesCard(
     contentType = d.contentType,
     tags = d.tags,
 )
+
+internal object DetailFocusMemory {
+    private const val TTL_MS = 15 * 60_000L
+    private var seriesId: String = ""
+    private var episode: Int = 0
+    private var at: Long = 0L
+
+    fun remember(seriesId: String, episode: Int) {
+        this.seriesId = seriesId
+        this.episode = episode
+        at = System.currentTimeMillis()
+    }
+
+    fun take(seriesId: String): Int? {
+        val fresh = this.seriesId == seriesId &&
+            System.currentTimeMillis() - at <= TTL_MS
+        val result = if (fresh) episode.takeIf { it > 0 } else null
+        this.seriesId = ""
+        episode = 0
+        at = 0L
+        return result
+    }
+}

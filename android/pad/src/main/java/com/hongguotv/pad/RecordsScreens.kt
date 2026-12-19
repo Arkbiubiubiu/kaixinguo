@@ -482,12 +482,14 @@ internal fun ShelfTab(key: String, onOpen: (String) -> Unit) {
     var syncing by remember(key) { mutableStateOf(false) }
     var reload by remember(key) { mutableStateOf(0) }
     var cloudFailed by remember(key) { mutableStateOf(false) }
+    var partialError by remember(key) { mutableStateOf(false) }
 
     LaunchedEffect(key, reload) {
         if (reload > 0) syncing = true
         loading = true
         cards.clear()
         cloudFailed = false
+        partialError = false
         if (key == Store.KEY_FAVORITE && Store.loggedIn) {
             // 登录态收藏以云端本次响应为准；失败只给重试，不拿旧本地列表冒充最新。
             val result = runInterruptible(Dispatchers.IO) { runCatching { Api.cloudShelf() } }
@@ -500,8 +502,9 @@ internal fun ShelfTab(key: String, onOpen: (String) -> Unit) {
             }
         } else {
             val ids = Store.ids(key).distinct()
-            val fresh = coroutineScope {
-                ids.chunked(4).flatMap { chunk ->
+            var failedCount = 0
+            for (chunk in ids.chunked(4)) {
+                val batch = coroutineScope {
                     chunk.map { id ->
                         async {
                             runInterruptible(Dispatchers.IO) {
@@ -512,15 +515,34 @@ internal fun ShelfTab(key: String, onOpen: (String) -> Unit) {
                         }
                     }.awaitAll()
                 }
+                batch.forEach { card ->
+                    if (card != null) cards.add(card) else failedCount++
+                }
+                if (failedCount > 0) partialError = true
+                if (cards.isNotEmpty()) loading = false
             }
-            cards.addAll(fresh.filterNotNull())
-            if (fresh.any { it == null }) cloudFailed = true
+            if (cards.isEmpty() && failedCount > 0) cloudFailed = true
         }
         loading = false
         syncing = false
     }
 
     Column(Modifier.fillMaxSize()) {
+        if (partialError && cards.isNotEmpty()) {
+            Row(
+                Modifier.fillMaxWidth().padding(end = 24.dp, bottom = 8.dp),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("部分剧集信息没取到最新版本", color = Warm, fontSize = 14.sp)
+                Spacer(Modifier.width(10.dp))
+                OutlinePill("重试") {
+                    loading = true
+                    cards.clear()
+                    reload++
+                }
+            }
+        }
         if (key == Store.KEY_FAVORITE) {
             // 原版：右上「刷新云端（N）」
             Row(

@@ -182,6 +182,7 @@ fun App() {
                 stack[stack.lastIndex] = Screen.Play(id, index)
             },
             onDetail = { push(Screen.Detail(current.seriesId)) },
+            fromDetail = stack.dropLast(1).lastOrNull() is Screen.Detail,
         )
         return
     }
@@ -508,16 +509,23 @@ fun App() {
                         push(Screen.Play(id, ep, pos))
                     },
                     onExit = {
+                        UiMemo.feedReturnKeep = false
+                        UiMemo.feedCards = emptyList()
+                        UiMemo.feedCursor = 0
+                        UiMemo.feedPage = null
+                        runCatching { FeedPreload.clear() }
+                        while (stack.size > 1) stack.removeAt(stack.lastIndex)
+                        stack[0] = Screen.Home
+                        railLocked = false
                         if (railLockable) {
-                            // TV：退回导航层（和顶层页按返回同语义），页面本身不换
-                            railLocked = false
                             bridgeScope.launch {
-                                androidx.compose.runtime.withFrameNanos { }
-                                runCatching { railEntry.requestFocus() }
+                                repeat(4) {
+                                    androidx.compose.runtime.withFrameNanos { }
+                                    runCatching { railEntry.requestFocus() }
+                                    if (railFocused is Screen.Home) return@launch
+                                    kotlinx.coroutines.delay(40)
+                                }
                             }
-                        } else {
-                            // 触屏：按返回直接回推荐（同 PC 刷剧页的 onExit）
-                            stack[0] = Screen.Home
                         }
                     },
                 )

@@ -89,8 +89,14 @@ data class SeriesCard(
     val reserved: Boolean = false,
     /** 来自平台上的另一套合集（同一部剧重复上架，补齐缺失季时用） */
     val fromOther: Boolean = false,
+    /** 本次列表响应自带的推荐理由（例如“系列剧·已上线7季”）。 */
+    val reasonText: String? = null,
+    /** 本次列表响应自带的更新文案（例如“共154集”）。 */
+    val updateText: String? = null,
 )
 
+/** 首页货架：保留上游分组标题与组内顺序；空标题由页面按当前 tab 兜底。 */
+data class FeedShelf(val title: String = "", val cards: List<SeriesCard> = emptyList())
 
 /** 详情页「相关推荐」的一个分组（相关作品 / 猜你喜欢），原版就是分两组展示的。 */
 data class RelatedGroup(val name: String, val items: List<SeriesCard>)
@@ -102,6 +108,7 @@ data class FeedPage(
     val hasMore: Boolean = true,
     val cellId: String = "",
     val planId: String = "",
+    val shelves: List<FeedShelf> = emptyList(),
     /**
      * 这份数据离「从上游真正拉下来」过去了多少秒（来自服务端 /api/fetch 的 age）。
      * 0 = 本次现取；>0 = 命中了服务端共享缓存（榜单缓存 5 分钟）。

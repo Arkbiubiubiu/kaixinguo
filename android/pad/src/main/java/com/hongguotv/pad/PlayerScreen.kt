@@ -36,6 +36,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -132,6 +133,12 @@ fun PlayerScreen(
     onFeedStep: ((Int) -> Unit)? = null,
     /** 刷剧 TV 右键：进入当前剧的完整播放页（普通播放器 + 完整选集） */
     onFeedFull: (() -> Unit)? = null,
+    /** 刷剧 TV 返回面板打开时：暂停播放并让焦点交给面板。 */
+    feedPanelOpen: Boolean = false,
+    /** 刷剧播放失败时按返回直接离开，不再经过操作面板。 */
+    onFeedBackWhenError: (() -> Unit)? = null,
+    /** 从详情页进入播放时，把实际播放集写回详情焦点记忆。 */
+    fromDetail: Boolean = false,
 ) {
     val context = LocalContext.current
     // 播放中保持屏幕常亮：平板按系统熄屏时间黑屏暂停，用户以为播放器坏了
@@ -249,6 +256,9 @@ fun PlayerScreen(
             runCatching { onSwitch(seriesId, index) }
         }
     }
+    LaunchedEffect(index, seriesId, fromDetail) {
+        if (fromDetail && index > 0) DetailFocusMemory.remember(seriesId, index)
+    }
 
     // 多季接续去重：STATE_ENDED 可能连着回调多次
     var seasonJumping by remember { mutableStateOf(false) }
@@ -277,6 +287,8 @@ fun PlayerScreen(
 
     /** 刷剧模式：控制台整体不参与（没有焦点可抢），按键直接作用于播放器/换剧。 */
     val feed = feedMode && onFeedStep != null
+    var feedPanelWasOpen by remember { mutableStateOf(false) }
+    var resumeAfterFeedPanel by remember { mutableStateOf(false) }
     // 首次进入刷剧给 6 秒操作提示，之后只留标题/集数
     var feedTipVisible by remember(feed) { mutableStateOf(feed) }
     LaunchedEffect(feed) {
@@ -346,6 +358,23 @@ fun PlayerScreen(
         val renderers = DefaultRenderersFactory(context)
         ExoPlayer.Builder(context, renderers).setLoadControl(load).build()
             .apply { playWhenReady = true }
+    }
+
+    LaunchedEffect(feedPanelOpen, player) {
+        if (feedPanelOpen) {
+            feedPanelWasOpen = true
+            val wantedPlay = runCatching { player.playWhenReady || player.isPlaying }.getOrDefault(false)
+            resumeAfterFeedPanel = wantedPlay
+            if (wantedPlay) runCatching { player.pause() }
+            runCatching { focusManager.clearFocus() }
+        } else if (feedPanelWasOpen) {
+            feedPanelWasOpen = false
+            val resume = resumeAfterFeedPanel
+            resumeAfterFeedPanel = false
+            if (resume) runCatching { player.play() }
+            withFrameNanos { }
+            runCatching { focus.requestFocus() }
+        }
     }
 
     // ---- 换集最后一帧定格 ----
@@ -1492,6 +1521,7 @@ fun PlayerScreen(
             .fillMaxSize()
             .background(Color.Black)
             .focusRequester(focus)
+            .focusProperties { canFocus = !feedPanelOpen }
             .focusable()
             .onFocusChanged { rootHasFocus = it.hasFocus }
             .onPreviewKeyEvent { ev ->
@@ -1507,7 +1537,7 @@ fun PlayerScreen(
                 // 错误态：返回键退出；其余交给聚焦的「重试」按钮（确定=重试），别被全屏层吃掉
                 if (ps.failed != null) {
                     if (ev.key == Key.Back) {
-                        onBack()
+                        if (feed) (onFeedBackWhenError ?: onBack)() else onBack()
                         return@onPreviewKeyEvent true
                     }
                     return@onPreviewKeyEvent false

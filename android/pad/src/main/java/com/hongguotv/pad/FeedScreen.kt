@@ -2,13 +2,18 @@ package com.hongguotv.pad
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -34,6 +39,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
@@ -51,6 +57,14 @@ private const val EXTRA_PER_CATEGORY = 16
 /** 额外分类的翻页上限（16 部通常 1~2 页就够）。 */
 private const val EXTRA_MAX_PAGES = 3
 private const val FEED_FRESH_TIMEOUT_MS = 16_000L
+
+private enum class TvFeedPanel {
+    None,
+    InitialCategory,
+    Actions,
+    CategorySwitch,
+    More,
+}
 
 /**
  * 刷剧首屏只接受本次现取结果。
@@ -183,6 +197,7 @@ fun FeedScreen(
     // 三端默认漫剧；与 PC 一致：漫剧 / 真人剧 / 推荐。
     // 上游真实 tab：36=漫剧、39=真人剧、16=推荐；3/4/2 是已失效的旧 id。
     val feedTypes = listOf("36", "39", "16")
+    val feedLabels = listOf("漫剧", "真人剧", "推荐")
     // 官方刷剧 cell_id：漫剧 / 真人剧 / 推荐（与 feedTypes 顺序一致）
     val feedCellIds = listOf("7597343008509411390", "7650476176527343678", "7294257141911650341")
     val feedPlanIds = listOf("7597343072904560702", "7650476689721409598", "7294257258253254693")
@@ -207,17 +222,42 @@ fun FeedScreen(
     var reload by remember { mutableStateOf(0) }
     var moreLoading by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val errorRetryFocus = remember { FocusRequester() }
 
-    // TV：进刷剧先弹「刷剧菜单」（分类选择）；播放中按返回键可再次呼出同一菜单
-    // （换分类 / 不再看当前这部剧 / 退出刷剧）。方向键已被换剧/进详情占用，返回键作总入口最顺手。
-    // 触屏端 picked 默认 true（不弹），顶上有常驻分类可点。
-    var feedMenu by remember { mutableStateOf(false) }
+    // TV 首次只选择分类；播放中的返回面板与首次分类面板分开，不再混用一个布尔。
     var picked by remember { mutableStateOf(!isTv || returningSession) }
+    var tvPanel by remember {
+        mutableStateOf(if (isTv && !returningSession) TvFeedPanel.InitialCategory else TvFeedPanel.None)
+    }
     var blockSyncStarted by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        if (isTv) {
-            if (returningSession) picked = true else feedMenu = true
-        }
+
+    fun leaveFeed() {
+        UiMemo.feedReturnKeep = false
+        UiMemo.feedCards = emptyList()
+        UiMemo.feedCursor = 0
+        UiMemo.feedPage = null
+        FeedPreload.clear()
+        tvPanel = TvFeedPanel.None
+        onExit()
+    }
+
+    fun pickCategory(index: Int) {
+        val same = tab == index
+        picked = true
+        UiMemo.feedReturnKeep = false
+        UiMemo.feedCards = emptyList()
+        UiMemo.feedCursor = 0
+        UiMemo.feedPage = null
+        cards = emptyList()
+        cursor = 0
+        page = null
+        loading = true
+        loadError = null
+        loadMoreError = null
+        FeedPreload.clear()
+        tab = index
+        if (same) reload++
+        tvPanel = TvFeedPanel.None
     }
     // 屏蔽清单是增强项，不能挡菜单或首个视频。等第一页请求结束后再静默同步；
     // 即使服务端超时，也只影响跨设备屏蔽，不影响立即播放。
@@ -390,10 +430,43 @@ fun FeedScreen(
         cursor = next
     }
 
-    // 返回键：菜单已开就关菜单；否则呼出菜单（退出刷剧改走菜单里的「退出」项）。
-    BackHandler { feedMenu = !feedMenu }
-
     val current = cards.getOrNull(cursor)
+
+    fun handlePanelBack() {
+        tvPanel = when (tvPanel) {
+            TvFeedPanel.InitialCategory -> {
+                leaveFeed()
+                TvFeedPanel.None
+            }
+            TvFeedPanel.CategorySwitch -> TvFeedPanel.Actions
+            TvFeedPanel.More -> TvFeedPanel.Actions
+            TvFeedPanel.Actions -> TvFeedPanel.None
+            TvFeedPanel.None -> TvFeedPanel.None
+        }
+    }
+
+    LaunchedEffect(isTv, loadError, loading) {
+        if (isTv && !loading && loadError != null) {
+            repeat(3) {
+                androidx.compose.runtime.withFrameNanos { }
+                if (runCatching { errorRetryFocus.requestFocus() }.isSuccess) return@LaunchedEffect
+                kotlinx.coroutines.delay(40)
+            }
+        }
+    }
+
+    BackHandler {
+        if (!isTv) {
+            leaveFeed()
+        } else when (tvPanel) {
+            TvFeedPanel.None -> {
+                if (loading || loadError != null || current == null) leaveFeed()
+                else tvPanel = TvFeedPanel.Actions
+            }
+            else -> handlePanelBack()
+        }
+    }
+
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         when {
             loading -> Box(Modifier.align(Alignment.Center)) {
@@ -413,7 +486,8 @@ fun FeedScreen(
                     Text(
                         "重试",
                         color = Color.White, fontSize = 14.sp,
-                        modifier = Modifier.clip(RoundedCornerShape(50)).background(Color(0xCCFF4A3D))
+                        modifier = Modifier.focusRequester(errorRetryFocus)
+                            .clip(RoundedCornerShape(50)).background(Color(0xCCFF4A3D))
                             .clickable {
                                 loadError = null
                                 reload++
@@ -423,7 +497,7 @@ fun FeedScreen(
                         "退出",
                         color = Color.White, fontSize = 14.sp,
                         modifier = Modifier.clip(RoundedCornerShape(50)).background(Color(0x66000000))
-                            .clickable { UiMemo.feedReturnKeep = false; onExit() }.padding(horizontal = 18.dp, vertical = 8.dp),
+                            .clickable { leaveFeed() }.padding(horizontal = 18.dp, vertical = 8.dp),
                     )
                 }
             }
@@ -431,7 +505,9 @@ fun FeedScreen(
                 PlayerScreen(
                     seriesId = current.seriesId,
                     startIndex = 1,
-                    onBack = { feedMenu = true },
+                    onBack = {
+                        if (isTv) tvPanel = TvFeedPanel.Actions else leaveFeed()
+                    },
                     // 刷剧模式不切集（↑↓ 已被换剧占用）；连播仍由播放器内部接管
                     onSwitch = { _, _ -> },
                     onDetail = { UiMemo.feedReturnKeep = true; onOpenDetail(current.seriesId) },
@@ -442,6 +518,8 @@ fun FeedScreen(
                         UiMemo.feedReturnKeep = true
                         onOpenFull(current.seriesId)
                     },
+                    feedPanelOpen = isTv && tvPanel != TvFeedPanel.None,
+                    onFeedBackWhenError = { leaveFeed() },
                 )
             }
         }
@@ -474,7 +552,7 @@ fun FeedScreen(
                 Text(
                     "退出", color = Color.White, fontSize = 13.sp,
                     modifier = Modifier.clip(RoundedCornerShape(50)).background(Color(0x66000000))
-                        .clickable { UiMemo.feedReturnKeep = false; onExit() }
+                        .clickable { leaveFeed() }
                         .padding(horizontal = 14.dp, vertical = 7.dp),
                 )
             }
@@ -503,64 +581,155 @@ fun FeedScreen(
             }
         }
 
-        // TV 刷剧菜单：进刷剧先弹；播放中按返回键随时呼出。
-        // 含：换分类 / 不再看当前这部剧（屏蔽）/ 退出刷剧。
-        if (isTv && feedMenu) {
+        if (isTv && tvPanel == TvFeedPanel.None && current != null && loadMoreError != null) {
+            Text(
+                "下一批推荐没加载出来 · 按返回可重试",
+                color = Color.White,
+                fontSize = 14.sp,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 22.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color(0xCC9A2D24))
+                    .padding(horizontal = 18.dp, vertical = 9.dp),
+            )
+        }
+
+        if (isTv && tvPanel != TvFeedPanel.None) {
+            val initialPanel = tvPanel == TvFeedPanel.InitialCategory
             Box(
-                Modifier.fillMaxSize().background(Color(0xF0121216))
-                    .onPreviewKeyEvent { e ->
-                        if (e.type == KeyEventType.KeyDown && e.key == Key.Back) {
-                            feedMenu = false; true
-                        } else false
+                Modifier.fillMaxSize()
+                    .background(if (initialPanel) Color(0xFF121216) else Color(0x99000000))
+                    .focusGroup()
+                    .onPreviewKeyEvent { event ->
+                        if (event.type == KeyEventType.KeyDown && event.key == Key.Back) {
+                            handlePanelBack()
+                            true
+                        } else {
+                            false
+                        }
                     },
-                contentAlignment = Alignment.Center,
+                contentAlignment = if (initialPanel) Alignment.Center else Alignment.BottomCenter,
             ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(22.dp),
-                ) {
-                    Text("刷剧", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                    // 换分类（36=漫剧 39=真人剧 16=推荐；与 feedTypes 顺序一致）
-                    Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                        listOf("漫剧", "真人剧", "推荐").forEachIndexed { i, label ->
-                            FeedPickButton(label, i == tab) {
-                                val same = tab == i
-                                picked = true
-                                UiMemo.feedReturnKeep = false
-                                tab = i
-                                if (same) reload += 1
-                                feedMenu = false
+                key(tvPanel) {
+                    when (tvPanel) {
+                        TvFeedPanel.InitialCategory -> Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(24.dp),
+                        ) {
+                            Text("选择刷剧分类", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                            Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                                feedLabels.forEachIndexed { index, label ->
+                                    FeedPickButton(
+                                        label = label,
+                                        initialFocus = index == tab,
+                                        selected = index == tab,
+                                    ) { pickCategory(index) }
+                                }
+                            }
+                            Text("按返回退出刷剧", color = Color.White.copy(alpha = 0.55f), fontSize = 14.sp)
+                        }
+
+                        TvFeedPanel.CategorySwitch -> Column(
+                            modifier = Modifier
+                                .width(520.dp)
+                                .padding(bottom = 40.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(Color(0xF218181D))
+                                .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(18.dp))
+                                .padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(18.dp),
+                        ) {
+                            Text("换分类", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                feedLabels.forEachIndexed { index, label ->
+                                    FeedPickButton(
+                                        label = label,
+                                        initialFocus = index == tab,
+                                        selected = index == tab,
+                                    ) { pickCategory(index) }
+                                }
+                            }
+                            FeedSheetButton("返回", compact = true) { tvPanel = TvFeedPanel.Actions }
+                        }
+
+                        TvFeedPanel.Actions -> Column(
+                            modifier = Modifier
+                                .width(440.dp)
+                                .padding(bottom = 36.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(Color(0xF218181D))
+                                .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(18.dp))
+                                .padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text("刷剧操作", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                            current?.let {
+                                Text(
+                                    "${it.title} · 第 ${cursor + 1} 部",
+                                    color = Color.White.copy(alpha = 0.62f),
+                                    fontSize = 14.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            FeedSheetButton("继续播放", initialFocus = true) { tvPanel = TvFeedPanel.None }
+                            FeedSheetButton("退出刷剧", danger = true) { leaveFeed() }
+                            FeedSheetButton("换分类") { tvPanel = TvFeedPanel.CategorySwitch }
+                            if (loadMoreError != null) {
+                                FeedSheetButton("重试加载下一批") {
+                                    loadMoreError = null
+                                    tvPanel = TvFeedPanel.None
+                                    scope.launch { loadMoreFresh(loadGeneration) }
+                                }
+                            }
+                            FeedSheetButton("更多设置", compact = true) { tvPanel = TvFeedPanel.More }
+                            Text("返回继续播放 · 方向键选择", color = Color.White.copy(alpha = 0.48f), fontSize = 13.sp)
+                        }
+
+                        TvFeedPanel.More -> Column(
+                            modifier = Modifier
+                                .width(440.dp)
+                                .padding(bottom = 36.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(Color(0xF218181D))
+                                .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(18.dp))
+                                .padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text("更多设置", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                            current?.let { cur ->
+                                FeedSheetButton("不再看《${cur.title}》") {
+                                    Store.blockFeedSeries(cur.seriesId, cur.title)
+                                    val filtered = cards.filter { it.seriesId != cur.seriesId }
+                                    cards = filtered
+                                    UiMemo.feedReturnKeep = false
+                                    tvPanel = TvFeedPanel.None
+                                    if (filtered.isEmpty()) {
+                                        loading = true
+                                        reload++
+                                    } else {
+                                        cursor = cursor.coerceIn(0, filtered.lastIndex)
+                                        FeedPreload.request(filtered, cursor + 1)
+                                    }
+                                }
+                            }
+                            if (Store.feedBlockedEntries.isNotEmpty()) {
+                                FeedSheetButton("清除屏蔽（${Store.feedBlockedEntries.size}）") {
+                                    Store.clearFeedBlocked()
+                                    tvPanel = TvFeedPanel.Actions
+                                }
+                            }
+                            FeedSheetButton("返回", initialFocus = true, compact = true) {
+                                tvPanel = TvFeedPanel.Actions
                             }
                         }
+
+                        TvFeedPanel.None -> Unit
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                        if (current != null) {
-                            FeedPickButton("不再看这部剧", false) {
-                                val cur = current
-                                Store.blockFeedSeries(cur.seriesId, cur.title)
-                                val filtered = cards.filter { it.seriesId != cur.seriesId }
-                                cards = filtered
-                                cursor = cursor.coerceIn(0, maxOf(0, filtered.size - 1))
-                                feedMenu = false
-                            }
-                        }
-                        if (Store.feedBlockedEntries.isNotEmpty()) {
-                            FeedPickButton("清除屏蔽(${Store.feedBlockedEntries.size})", false) {
-                                Store.clearFeedBlocked(); feedMenu = false
-                            }
-                        }
-                        if (loadMoreError != null) {
-                            FeedPickButton("重试加载下一批", false) {
-                                loadMoreError = null
-                                feedMenu = false
-                                scope.launch { loadMoreFresh(loadGeneration) }
-                            }
-                        }
-                        FeedPickButton("退出刷剧", false) {
-                            UiMemo.feedReturnKeep = false; onExit()
-                        }
-                    }
-                    Text("遥控器：← → 选择 · 确定 进入 · 返回 关闭", color = Color.White.copy(alpha = 0.55f), fontSize = 14.sp)
                 }
             }
         }
@@ -569,7 +738,12 @@ fun FeedScreen(
 
 /** TV 刷剧分类选择按钮：遥控器 ←→ 移焦点、确定触发；也留 clickable 兼容触屏/鼠标。 */
 @Composable
-private fun FeedPickButton(label: String, initialFocus: Boolean, onSelect: () -> Unit) {
+private fun FeedPickButton(
+    label: String,
+    initialFocus: Boolean,
+    selected: Boolean = false,
+    onSelect: () -> Unit,
+) {
     val fr = remember { FocusRequester() }
     var focused by remember { mutableStateOf(false) }
     Text(
@@ -585,13 +759,91 @@ private fun FeedPickButton(label: String, initialFocus: Boolean, onSelect: () ->
                     (e.key == Key.Enter || e.key == Key.DirectionCenter || e.key == Key.NumPadEnter)
                 ) { onSelect(); true } else false
             }
-            .focusable()
             .clip(RoundedCornerShape(50))
-            .background(if (focused) Color(0xFFFF4A3D) else Color(0x33FFFFFF))
+            .background(
+                when {
+                    focused -> Color(0xFFFF4A3D)
+                    selected -> Color(0x66FF4A3D)
+                    else -> Color(0x33FFFFFF)
+                },
+            )
             .clickable { onSelect() }
             .padding(horizontal = 36.dp, vertical = 16.dp),
     )
-    LaunchedEffect(Unit) { if (initialFocus) runCatching { fr.requestFocus() } }
+    LaunchedEffect(initialFocus) {
+        if (initialFocus) {
+            repeat(3) {
+                androidx.compose.runtime.withFrameNanos { }
+                if (runCatching { fr.requestFocus() }.isSuccess) return@LaunchedEffect
+                kotlinx.coroutines.delay(40)
+            }
+        }
+    }
+}
+
+@Composable
+private fun FeedSheetButton(
+    label: String,
+    initialFocus: Boolean = false,
+    danger: Boolean = false,
+    compact: Boolean = false,
+    onSelect: () -> Unit,
+) {
+    val fr = remember { FocusRequester() }
+    var focused by remember { mutableStateOf(false) }
+    val height = if (compact) 44.dp else 56.dp
+    val background = when {
+        focused && danger -> Color(0xFFE5484D)
+        focused -> Red
+        danger -> Color(0x33E5484D)
+        else -> Color(0x26FFFFFF)
+    }
+    val borderColor = when {
+        focused -> Color.White
+        danger -> Red.copy(alpha = 0.55f)
+        else -> Color(0x33FFFFFF)
+    }
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(height)
+            .focusRequester(fr)
+            .onFocusChanged { focused = it.isFocused }
+            .onKeyEvent { event ->
+                if (event.type == KeyEventType.KeyUp &&
+                    (event.key == Key.Enter || event.key == Key.DirectionCenter || event.key == Key.NumPadEnter)
+                ) {
+                    onSelect()
+                    true
+                } else {
+                    false
+                }
+            }
+            .clip(RoundedCornerShape(10.dp))
+            .background(background)
+            .border(1.dp, borderColor, RoundedCornerShape(10.dp))
+            .clickable { onSelect() }
+            .padding(horizontal = 18.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            label,
+            color = if (focused || danger) Color.White else Color.White.copy(alpha = 0.88f),
+            fontSize = if (compact) 14.sp else 16.sp,
+            fontWeight = if (focused || initialFocus) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+    LaunchedEffect(initialFocus) {
+        if (initialFocus) {
+            repeat(3) {
+                androidx.compose.runtime.withFrameNanos { }
+                if (runCatching { fr.requestFocus() }.isSuccess) return@LaunchedEffect
+                kotlinx.coroutines.delay(40)
+            }
+        }
+    }
 }
 
 // ---------------- 刷剧「热播榜 + 新剧榜」候选（36 漫剧 / 39 真人剧） ----------------

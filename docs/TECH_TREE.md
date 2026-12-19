@@ -3,7 +3,7 @@
 > **维护铁律**：每次改动软件（任何模块 / 参数 / 流程）都必须同步更新本树对应节点，并重跑 `docs/build_tech_tree.py` + `tools/check_tree.py` 并 scp `tech-tree.html` 到 `/srv/hgtv-update/`，保证这棵树永远等于最新、最准。**三处同步铁律：每一次更新/动作/修改/优化/发版后，本机工作区 ↔ GitHub（commit+push，HEAD==origin/main）↔ 服务器 /srv/hgtv-update（scp 后回读 sha256）必须是同一份。**
 
 > 基线：2026-12-19
-> PC 1.2.173 · Android 2.2.296（Pad/TV 同一套源码）· 服务端 8080(static/admin)/8082(api)/8081(dual)/9110/9118
+> PC 1.2.173 · Android 2.2.297（Pad/TV 同一套源码）· 服务端 8080(static/admin)/8082(api)/8081(dual)/9110/9118
 >
 > HTML 由 `docs/build_tech_tree.py` 生成；改完节点/边后运行它重新生成 `tech-tree.html`。
 > 修复顺序见 `docs/REMEDIATION_PLAN.md`，线上在运行看板「架构世界树 → 修复顺序」。
@@ -102,12 +102,12 @@
 | ID | 节点 | 关键文件 | 职责 | 上游 | 下游 |
 |---|---|---|---|---|---|
 | `A-SHELL` | App/导航/侧栏 | `MainActivity.kt`, `App.kt`, `Screen.kt` | 初始化、路由栈、侧栏、返回、Pad/TV 适配 | `S-PAD`, `S-TV` | `A-HOME`…`A-LOGIN` |
-| `A-HOME` | 首页 | `HomeFeed.kt`, `FreshHomeBootstrap.kt` | 三 tab、hero、卡片；不做首页继续看；静态骨架+本次新鲜数据渐进出现、启动/返回预发、换一批去重、回前台重拉 | `A-SHELL` | `D-CATALOG`, `D-DETAIL` |
-| `A-FEED` | 刷剧 | `FeedScreen.kt`, `FeedPreload.kt` | 整屏连播、上下换剧；菜单/切分类/重试清空现拉，活跃会话返回才恢复；屏蔽后台同步 | `A-SHELL` | `D-CATALOG`, `D-PLAY`, `X-AN-CACHE` |
-| `A-DETAIL` | 详情页 | `DetailScreen.kt` | 详情、选集、季、剧评、相关推荐、继续看；每次进入现拉详情/账号状态，旧内容立即清空 | `A-HOME` 等 | `D-DETAIL`, `D-PLAY` |
+| `A-HOME` | 首页 | `HomeFeed.kt`, `FreshHomeBootstrap.kt`, `Ui.kt` | 三 tab、230dp hero、TV 横向货架；不做首页继续看；保留上游分组/顺序、更新文案/推荐理由/名次；末尾“获取更多”；静态骨架、预发接管、换一批完整去重、回前台刷新 | `A-SHELL` | `D-CATALOG`, `D-DETAIL` |
+| `A-FEED` | 刷剧 | `FeedScreen.kt`, `FeedPreload.kt`, `App.kt` | 整屏连播、上下换剧；TV 首次只选三个分类，播放中返回为简洁底部面板；打开面板暂停、退出真正回首页并清空现场/预载 | `A-SHELL` | `D-CATALOG`, `D-PLAY`, `X-AN-CACHE` |
+| `A-DETAIL` | 详情页 | `DetailScreen.kt` | 详情、选集、季、剧评、相关推荐、继续看；fresh 详情先显示，账号状态/历史后台补并局部重试；简介折叠、每 50 集分段、快速跳集、返回实际播放集焦点 | `A-HOME` 等 | `D-DETAIL`, `D-PLAY` |
 | `A-PLAYER` | 播放页 | `PlayerScreen.kt` | 起播、队列、预取、无缝切集、看门狗、历史、进度上报；活跃详情短窗/现拉、重试防连按、媒体键 | `A-DETAIL`, `A-HOME` | `D-PLAY`, `D-HISTORY`, `X-AN-EXO` |
 | `A-CHROME` | 播放控制条 | `PlayerChrome.kt` | 进度条、播放/暂停、上下集、倍速、清晰度、选集、弹幕设置 | `A-PLAYER` | `D-PLAY`, `D-SOCIAL` |
-| `A-MISC` | 其余页面 | `FindScreens.kt`、`RankScreens.kt`、`NewScreens.kt`、`RecordsScreens.kt`、`FollowScreens.kt`、`AccountScreens.kt`、`SettingsScreen.kt`、`CreatorScreens.kt` | 找剧、排行、新剧、历史、收藏/点赞、追更、预约、我的、设置、演职员；新剧/首页/排行/历史/收藏/点赞/追更/预约/演职员的 tab、筛选、分页与滚动都存 `UiMemo`，详情返回保留现场 | `A-SHELL` | `D-CATALOG`, `D-HISTORY`, `D-ACCOUNT`, `D-SETTINGS` |
+| `A-MISC` | 其余页面 | `FindScreens.kt`、`RankScreens.kt`、`NewScreens.kt`、`RecordsScreens.kt`、`FollowScreens.kt`、`AccountScreens.kt`、`SettingsScreen.kt`、`CreatorScreens.kt` | 找剧、排行、新剧、历史、收藏/点赞、追更、预约、我的、设置、演职员；找剧筛选按钮 52dp 高对比主入口、已选徽标、重置放大、遥控器可达；收藏/点赞新鲜卡分批落位 | `A-SHELL` | `D-CATALOG`, `D-HISTORY`, `D-ACCOUNT`, `D-SETTINGS` |
 | `A-SOCIAL` | 评论/弹幕/打赏 | `CommentsPanel.kt`, `Danmaku.kt`, `DonateDialog.kt` | 单集评论、剧评、弹幕窗口/发送、打赏码 | `A-PLAYER`, `A-MISC` | `D-SOCIAL` |
 | `A-LOGIN` | 登录/配对 | `Login.kt`, `LoginScreen.kt` 账号区 | 短信 MFA、账号 cookies、匹配码 | `A-MISC` | `D-ACCOUNT`, `C-API` |
 
@@ -115,7 +115,7 @@
 
 | ID | 节点 | 关键文件 | 职责 | 上游 | 下游 |
 |---|---|---|---|---|---|
-| `D-CATALOG` | 内容目录 | `Api.landpage/tab/search/rank/new/calendar/heat`；`HomeFeed.kt`；`RankScreens.kt`；`NewScreens.kt` | 首页/找剧/排行/新剧/日历的数据编排；Android 2.2.296 删除业务列表缓存与 FeedCache，只显示本次请求数据 | `P-HOME`…`P-NEW`, `A-HOME`, `A-MISC` | `C-API`, `C-MODEL` |
+| `D-CATALOG` | 内容目录 | `Api.landpage/tab/search/rank/new/calendar/heat`；`HomeFeed.kt`；`RankScreens.kt`；`NewScreens.kt` | 首页/找剧/排行/新剧/日历的数据编排；删除业务列表缓存与 FeedCache，只显示本次请求数据；2.2.297 首页解析保留 FeedShelf 分组、更新文案和推荐理由 | `P-HOME`…`P-NEW`, `A-HOME`, `A-MISC` | `C-API`, `C-MODEL` |
 | `D-DETAIL` | 详情/选集/季 | `DetailScreen.kt` 两端；`Api.fetchSeriesDetailFresh/seasons/reviews/related` | 详情、集数映射、季切换、相关推荐、剧评；Android 展示路径不做小时级缓存 | `P-DETAIL`, `A-DETAIL` | `C-API`, `C-MODEL`, `D-HISTORY` |
 | `D-PLAY` | 播放编排 | `PlayerScreen.kt`, `Player.kt`, `PlaybackSession.kt`, `PlaybackSourcePlanner.kt`, `PlaybackGuard.kt`, `PlayerUiState.kt`, `PlaybackPrefetch.kt`, `FeedPreload.kt` | 选档、取流、预取、队列、无缝切集、看门狗、清晰度/倍速；状态/选源/看门狗/UI 状态已分层 | `P-PLAYER`, `P-FEED`, `A-PLAYER`, `A-FEED` | `C-API`, `C-PROXY`, `C-MEDIA`, `X-PC-ENGINE`, `X-AN-EXO`, `D-HISTORY` |
 | `D-HISTORY` | 历史/续播 | `HistoryStore.kt`, `PcHistoryStore.kt`, `HistoryRepository.kt`, `Api.historySync/reportProgress` | 记录真实播放、续播秒数、跨端合并、历史页；合并策略收口在共享 `HistoryRepository`（LIMIT=1500 + 试看保护：低集数短播放<60s 不顶掉高进度，服务端 history_store.py 同规则）；⚠️安卓写历史/报官方必须读 `curIndex/curEpisodes`（remember(startIndex) 换集会重建状态对象，LaunchedEffect(player) 循环攥着旧值——2.2.190 连播历史卡旧集数事故根因） | `P-PLAYER`, `A-PLAYER`, `P-HISTORY`, `A-MISC` | `X-PC-STORE`, `X-AN-STORE`, `C-API`, `V-HIST` |
@@ -131,7 +131,7 @@
 |---|---|---|---|---|---|
 | `C-API` | API/签名/网络 | `android/core/.../Api.kt` **和** `src/main/kotlin/com/hongguotv/pad/Api.kt` | 所有上游内容接口、服务器代取、取流、历史、书架、评论、弹幕；Android 2.2.296 共享 OkHttp、可中断调用、refresh/cached/age 硬门槛、剥离旧热度 rec_text；PC 副本本次未改（用户仅授权 Android TV 第一批） | 所有 `D-*` | `C-SIGN`, `V-SERVE`, `V-PLAYINFO`, `U-CONTENT` |
 | `C-SIGN` | 本机签名 | `LocalSign.kt`, `sign/Argus.kt`, `Gorgon.kt`, `Helios.kt`, `Medusa.kt`, `AesV3.kt`, `Signer.kt` | 生成上游要求的签名头/设备头 | `C-API` | `U-PASSPORT`/上游接口 |
-| `C-MODEL` | 模型/小缓存 | `Models.kt`, `DetailCache.kt`, `RankMetaFallback.kt` | `SeriesCard`/`SeriesDetail`/`Episode`/`PlayTier`，详情 LRU 60，榜单兜底 | 所有 UI/领域 | `C-API` |
+| `C-MODEL` | 模型/小缓存 | `Models.kt`, `DetailCache.kt`, `RankMetaFallback.kt` | `SeriesCard`/`SeriesDetail`/`Episode`/`PlayTier`/`FeedShelf`；2.2.297 增加本次响应 reasonText/updateText 与首页分组；详情 LRU 仅作活跃短窗/播放中转 | 所有 UI/领域 | `C-API` |
 | `C-MEDIA` | CENC 解密 | `MediaCrypto.kt`（两端逐字一致） | 解析 MP4 样本表、派生内容密钥、AES-CTR 解密 | `C-PROXY`, `R-TRANSCODE` 的 Java 副本 | 上游加密 MP4 |
 | `C-PROXY` | 直链代理 | `Playback.kt` 的 `RemoteVideo`、`StreamProxy` | 拉 1MB 头部、准备样本表、本地 HTTP 代理、Range/短读处理 | `D-PLAY` | `C-MEDIA`, `U-CDN` |
 | `C-STATE` | 全局契约 | `App.kt` 两端 | `loggedIn`、cookies、`maxHeight`、`playBases`、`historyBase`、设备身份、历史接口 | 两端 App | 所有 `D-*`/`C-API` |
@@ -647,7 +647,7 @@ flowchart LR
 ## 9. 版本基线
 
 - PC：`1.2.173`（`build.gradle.kts` 的 `pcVersion`）
-- Android：`2.2.296`（`android/pad/build.gradle.kts` 的 `versionCode=416`）
+- Android：`2.2.297`（`android/pad/build.gradle.kts` 的 `versionCode=417`）
 - 服务端：`hgtv-update`（8080）、`dual-server`（8081）、`streamsrv`（9110）、`oroplay`（9118）
 - 公网：小请求走樱花 `dl.fabao.xin:44468`；转码大文件走 CF `tc.fabao.xin`；官网/看板 `hgtv.fabao.xin` / `kxg.fabao.xin`（frp-bar 自签已关、cpolar 已删）
 
@@ -676,15 +676,15 @@ flowchart LR
 | L1 | `P-LOGIN` | PC 登录/配对 | 短信 MFA、账号 cookies、匹配码同步。 |
 | L1 | `P-DONATE` | PC 打赏浮层 | 展示打赏码，不接支付 SDK。 |
 | L1 | `A-SHELL` | Android App / 导航 | 初始化、路由栈、侧栏、返回、Pad/TV 适配。 |
-| L1 | `A-HOME` | Android 首页 | 三 tab、hero、卡片墙；不做首页继续看。Android 2.2.296 起业务内容只用本次新鲜响应：静态骨架、当前活跃请求预发/一次性接管、首批先落位其余骨架补新卡、换一批按已见 ID 去重；后台回前台重拉。 |
-| L1 | `A-FEED` | Android 刷剧 | 整屏连播、上下换剧；从菜单/侧栏进入、切分类、重试均清空旧列表并 refresh 现拉，只有从详情/播放直接返回同一活跃会话才恢复现场；屏蔽清单后台同步、续推失败停止轮询并给重试。 |
-| L1 | `A-DETAIL` | Android 详情页 | 详情、选集、季、剧评、相关推荐、继续看；Android 2.2.296 起每次进入并行拉最新详情、收藏/预约状态和官方历史，旧详情立即清空；旧卡片 stash 兜底已删除。 |
+| L1 | `A-HOME` | Android 首页 | 三 tab、230dp hero、TV 横向货架；不做首页继续看。Android 2.2.297：保留上游 cell_name 分组与顺序，Hero 缩小、卡片 176×296dp，卡片显示本次响应的更新文案/推荐理由/榜单名次；末尾“获取更多”显式续拉；保留静态骨架、预发接管、换一批完整去重和回前台刷新。 |
+| L1 | `A-FEED` | Android 刷剧 | 整屏连播、上下换剧；Android 2.2.297 TV 首次进入只选三个分类，播放中返回改为简洁底部面板（继续播放默认焦点/退出刷剧/换分类，更多收屏蔽项），打开面板暂停、退出真正回首页并清空现场/预载；首次分类按返回直接退出。 |
+| L1 | `A-DETAIL` | Android 详情页 | 详情、选集、季、剧评、相关推荐、继续看；Android 2.2.297：fresh 详情先显示，账号状态/历史后台补并局部重试；简介默认两行折叠；选集每 50 集分段、快速跳集、±10 集/数字输入；从播放返回恢复实际播放集与焦点。 |
 | L1 | `A-PLAYER` | Android 播放页 | 起播、队列、预取、无缝切集、看门狗、历史、进度上报；详情走当前活跃新取窗/现拉，失败可重试；控制条聚焦时不自动隐藏，失败重试防连按，TV 媒体键/快进提示补齐。 |
 | L1 | `A-CHROME` | Android 播放控制条 | 进度条、播放/暂停、上下集、倍速、清晰度、选集、弹幕设置；更多菜单首焦进入评论项。 |
-| L1 | `A-MISC` | Android 其余页面 | 找剧、排行、新剧、历史、收藏/点赞、追更、预约、我的、设置、演职员；UiMemo 只保留选择/滚动，不保存卡片和详情；找剧 TV 展示最近搜索与联想，搜索/筛选变更立即清旧结果。 |
+| L1 | `A-MISC` | Android 其余页面 | 找剧、排行、新剧、历史、收藏/点赞、追更、预约、我的、设置、演职员；UiMemo 只保留选择/滚动；Android 2.2.297 找剧筛选按钮改为 52dp 高对比主入口（默认收起但显眼、已选徽标、重置按钮放大、遥控器可达），TV 最近搜索/联想，搜索筛选变更立即清旧结果。 |
 | L1 | `A-SOCIAL` | Android 评论/弹幕/打赏 | 单集评论、剧评、弹幕窗口/发送、打赏码。 |
 | L1 | `A-LOGIN` | Android 登录/配对 | 短信 MFA、账号 cookies、匹配码。 |
-| L2 | `D-CATALOG` | 内容目录 | 首页/找剧/排行/新剧/日历的数据编排；Android 2.2.296 起删除业务列表缓存与 FeedCache，展示项必须由本次请求取得；新剧翻页必须带 session_id（只传 offset 上游会重复第 1 页）。 |
+| L2 | `D-CATALOG` | 内容目录 | 首页/找剧/排行/新剧/日历的数据编排；Android 2.2.296 起删除业务列表缓存与 FeedCache，展示项必须由本次请求取得；Android 2.2.297 首页解析保留 FeedShelf 分组、更新文案和推荐理由；新剧翻页必须带 session_id。 |
 | L2 | `D-DETAIL` | 详情/选集/季 | 详情、集数映射、季切换、相关推荐、剧评；Android 展示每次都通过 fetchSeriesDetailFresh/活跃短窗现拉，相关推荐、季清单、剧评不做小时级缓存。 |
 | L2 | `D-PLAY` | 播放编排 | 选档、取流、预取、队列、无缝切集、看门狗、清晰度/倍速；**全 VVC 集先等转码 job 再选档**；**下一集未就绪不得预排后一集，防止播完跳过 N+1**。 |
 | L2 | `D-HISTORY` | 历史 / 续播 | 记录真实播放、续播秒数、跨端合并、历史页。合并策略已收口到 HistoryRepository（PC/Android 共用）。2026-12-18：换账号清本机旧历史（clearAccount + uid 变时 clearHistory + 清 histVerCache），防两账号历史混在一起。2026-12-19：clearHistory 还要清 progress_<seriesId>/pos_<vid>/lastPos（否则详情页 Store.progress 回落旧值显示「继续看第N集」）；Store.init 自愈清孤儿 progress_。Android 2.2.296：换账号总清 UiMemo/DetailCache/FreshHomeBootstrap 待接管任务，并删除旧书架卡片缓存与 feed-cache 文件。 |
@@ -695,7 +695,7 @@ flowchart LR
 | L2 | `D-LOG` | 客户端日志 | 本地日志、脱敏、上传到 /api/clientlog。 |
 | L3 | `C-API` | API / 签名 / 网络 | 所有上游内容接口、服务器代取、取流、历史、书架、评论、弹幕。Android 2.2.296：共享 OkHttp 连接池与可中断调用；列表强制 refresh，只接受 cached=false 且 age=0；age 不满足改直连；剥离 relay 可能被旧热度污染的 rec_text，保留 rec_text_item；删除业务列表/相关/季/菜单/找剧筛选缓存。PC 副本本次未改（用户仅授权 Android TV 第一批）。 |
 | L3 | `C-SIGN` | 本机签名 | 生成上游要求的签名头/设备头（Argus/Gorgon/Helios/AesV3）。 |
-| L3 | `C-MODEL` | 模型 / 小缓存 | SeriesCard/SeriesDetail/Episode/PlayTier；详情 LRU 60；榜单元数据兜底。 |
+| L3 | `C-MODEL` | 模型 / 小缓存 | SeriesCard/SeriesDetail/Episode/PlayTier/FeedShelf；Android 2.2.297 增加本次响应 reasonText/updateText 与首页分组；详情 LRU 仅作活跃短窗/播放中转，不再作为旧详情首屏。 |
 | L3 | `C-MEDIA` | CENC 解密 | 解析 MP4 样本表、派生内容密钥、AES-CTR 解密。PC/Android 逐字一致。 |
 | L3 | `C-PROXY` | 直链代理 | 拉 1MB 头部、准备样本表、本地 HTTP 代理、Range/短读处理。 |
 | L3 | `C-STATE` | 全局契约 | loggedIn、cookies、maxHeight、playBases、historyBase、设备身份、历史接口。 |

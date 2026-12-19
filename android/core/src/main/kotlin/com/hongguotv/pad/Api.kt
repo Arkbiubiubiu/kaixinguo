@@ -994,6 +994,44 @@ object Api {
      * video_data 条目 → 卡片。字段带三层兜底：本条 → video_detail → 空串。
      * 没有 series_id 或标题的直接丢掉（首页见过空壳节点）。
      */
+    private fun reasonRoot(v: JSONObject): JSONObject? {
+        val raw = v.opt("recommend_reason_list")
+        return when (raw) {
+            is JSONObject -> raw
+            is String -> if (raw.trimStart().startsWith("{")) {
+                runCatching { JSONObject(raw) }.getOrNull()
+            } else {
+                null
+            }
+            else -> null
+        }
+    }
+
+    private fun reasonFromTags(arr: JSONArray?): String {
+        if (arr == null) return ""
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val reason = o.optString("recommend_reason").trim()
+            if (reason.isNotEmpty()) return reason
+        }
+        return ""
+    }
+
+    private fun recommendationBadge(v: JSONObject): String {
+        val root = reasonRoot(v)
+        return root?.optJSONObject("tag_info")?.optString("text")?.trim().orEmpty()
+    }
+
+    private fun recommendationReason(v: JSONObject): String {
+        val root = reasonRoot(v)
+        root?.let {
+            reasonFromTags(it.optJSONArray("rec_tags")).takeIf(String::isNotEmpty)?.let { text -> return text }
+            it.optString("recommend_reason").trim().takeIf(String::isNotEmpty)?.let { text -> return text }
+        }
+        reasonFromTags(v.optJSONArray("rec_tags")).takeIf(String::isNotEmpty)?.let { return it }
+        return v.optString("recommend_reason").trim()
+    }
+
     fun toCard(v: JSONObject): SeriesCard? {
         val vd = v.optJSONObject("video_detail")
         val id = v.optString("series_id").ifEmpty { vd?.optString("series_id") ?: "" }
@@ -1039,7 +1077,9 @@ object Api {
             recRaw.isNotEmpty() && !recRaw.startsWith("{") -> recRaw
             else -> extractCount(v.optString("rec_text")).ifEmpty { subTitleHeat(v) }
         }
-        val statusText = v.optString("series_status").takeIf { it.isNotEmpty() && it != "0" }
+        val statusText = recommendationBadge(v).ifEmpty {
+            v.optString("series_status").takeIf { it.isNotEmpty() && it != "0" }
+        }
         val contentType = v.optInt("content_type", vd?.optInt("content_type", 1004) ?: 1004)
         val vid = sequenceOf(
             v.optString("vid"),
@@ -1068,6 +1108,11 @@ object Api {
         }
         val recText = v.optString("rec_text").ifEmpty { null }
             ?: v.optJSONObject("rec_text_item")?.optString("text")?.ifEmpty { null }
+        val updateText = sequenceOf(
+            vd?.optString("episode_right_text") ?: "",
+            v.optString("episode_right_text"),
+        ).firstOrNull { it.isNotBlank() }?.trim()
+        val reasonText = recommendationReason(v).ifEmpty { null }
         return SeriesCard(
             seriesId = id,
             vid = vid,
@@ -1084,6 +1129,8 @@ object Api {
                 ?: v.optString("video_desc").ifBlank { null },
             upcoming = v.optBoolean("is_upcoming", false),
             reserved = v.optBoolean("is_reserved", false),
+            reasonText = reasonText,
+            updateText = updateText,
         )
     }
 
@@ -1232,6 +1279,8 @@ object Api {
         val tabItem = data.optJSONArray("tab_item") ?: return FeedPage()
 
         val cards = LinkedHashMap<String, SeriesCard>()
+        var shelves: List<FeedShelf> = emptyList()
+        var chosenTabTitle = ""
         var sessionId = ""
         var cellId = ""
         var planId = ""
@@ -1242,8 +1291,18 @@ object Api {
             for (i in 0 until tabItem.length()) {
                 val item = tabItem.optJSONObject(i) ?: continue
                 if (round == 0 && item.optString("tab_type") != tabType) continue
-                collectCards(item.optJSONArray("cell_data"), cards)
+                val cellData = item.optJSONArray("cell_data")
+                val parsedShelves = collectFeedShelves(cellData, item.optString("title"))
+                if (parsedShelves.isNotEmpty()) {
+                    shelves = parsedShelves
+                    parsedShelves.forEach { shelf ->
+                        shelf.cards.forEach { card -> cards.putIfAbsent(card.seriesId, card) }
+                    }
+                } else {
+                    collectCards(cellData, cards)
+                }
                 if (cards.isNotEmpty()) {
+                    if (chosenTabTitle.isEmpty()) chosenTabTitle = item.optString("title")
                     if (sessionId.isEmpty()) sessionId = item.optString("session_id")
                     if (cellId.isEmpty()) cellId = firstCellId(item.optJSONArray("cell_data"))
                     if (planId.isEmpty()) planId = item.optString("bookstore_id")
@@ -1252,6 +1311,14 @@ object Api {
                 }
             }
             if (cards.isNotEmpty()) break
+        }
+        if (shelves.isEmpty() && cards.isNotEmpty()) {
+            shelves = listOf(
+                FeedShelf(
+                    title = chosenTabTitle.ifBlank { "本次推荐" },
+                    cards = cards.values.toList(),
+                ),
+            )
         }
         // 兜底 cell：tab 接口什么都没给时，用写死的老 cell 再试一次
         val fallback = TAB_IDS[tabType]
@@ -1267,6 +1334,7 @@ object Api {
             hasMore = hasMore || (sessionId.isNotEmpty() && cellId.isNotEmpty()),
             cellId = cellId,
             planId = planId,
+            shelves = shelves,
             dataAgeSec = fresh.ageSec,
         )
         // tab/v 的 offset=0 只回「今日精选」那 3 张，真正的海报墙在第一页 cell/change 里。
@@ -1534,6 +1602,39 @@ object Api {
             return "${m.groupValues[1]}${m.groupValues[2]}"
         }
         return ""
+    }
+
+    private fun cellTitle(o: JSONObject): String =
+        sequenceOf(
+            o.optString("cell_name"),
+            o.optString("cell_title"),
+            o.optString("title"),
+            o.optString("name"),
+        ).map { it.trim() }
+            .firstOrNull { it.isNotEmpty() && !it.startsWith("{") }
+            .orEmpty()
+
+    private fun collectFeedShelves(arr: JSONArray?, fallbackTitle: String): List<FeedShelf> {
+        if (arr == null) return emptyList()
+        val out = mutableListOf<FeedShelf>()
+        for (i in 0 until arr.length()) {
+            val cell = arr.optJSONObject(i) ?: continue
+            val nested = cell.optJSONArray("cell_data")
+            val title = cellTitle(cell)
+            if (title.isEmpty() && nested != null) {
+                val children = collectFeedShelves(nested, fallbackTitle)
+                if (children.isNotEmpty()) {
+                    out.addAll(children)
+                    continue
+                }
+            }
+            val local = LinkedHashMap<String, SeriesCard>()
+            collectCards(cell as Any, local)
+            if (local.isNotEmpty()) {
+                out.add(FeedShelf(title.ifBlank { fallbackTitle.ifBlank { "本次推荐" } }, local.values.toList()))
+            }
+        }
+        return out
     }
 
     private fun collectCards(arr: JSONArray?, out: LinkedHashMap<String, SeriesCard>) {
