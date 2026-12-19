@@ -159,9 +159,36 @@ object HistoryStore {
     fun setHistVer(v: String) { if (v.isNotEmpty()) Store.prefs().edit().putString("hist_ver", v).apply() }
 
     fun clearHistory() {
-        Store.prefs().edit().remove("history").apply()
+        val sp = Store.prefs()
+        val e = sp.edit().remove("history")
+        // 2026-12-19：progress_<seriesId>（每剧看到第几集）和 pos_<vid>（每集秒数）也要一起清，
+        // 否则 history 删了，详情页 Store.progress() 会回落到 progress_ → 还显示旧账号的「看到第N集」。
+        sp.all.keys.filter { it.startsWith("progress_") || it.startsWith("pos_") }.forEach { e.remove(it) }
+        e.apply()
+        lastPos.clear()
         historyStamp.value = System.currentTimeMillis()
         invalidateHistoryCache()
+    }
+
+    /**
+     * 2026-12-19：清掉孤儿 progress_ —— 历史清单里没有的剧，但 progress_<seriesId> 还残留（换账号遗留）。
+     * 启动时调用一次（Store.init）→ 之前版本换账号留下的「详情页看到第N集」也能自愈，不用再切一次账号。
+     */
+    fun purgeOrphanProgress() {
+        synchronized(historyLock) {
+            val ids = history().map { it.optString("seriesId") }.filter { it.isNotEmpty() }.toSet()
+            val sp = Store.prefs()
+            val orphans = sp.all.keys.filter { it.startsWith("progress_") && it.removePrefix("progress_") !in ids }
+            if (orphans.isNotEmpty()) {
+                val e = sp.edit()
+                orphans.forEach { e.remove(it) }
+                // pos_<vid> 认不出属于哪部剧，孤儿出现时一并清（换账号遗留的秒数）
+                sp.all.keys.filter { it.startsWith("pos_") }.forEach { e.remove(it) }
+                e.apply()
+                lastPos.clear()
+                invalidateHistoryCache()
+            }
+        }
     }
 
     /** 补一条历史的封面（早期版本写历史时 cover 写死空串，留下脏数据）。 */

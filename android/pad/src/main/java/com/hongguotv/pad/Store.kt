@@ -41,6 +41,8 @@ object Store : AccountState {
         appContext = context.applicationContext
         prefs = context.getSharedPreferences("hongguo_pad", Context.MODE_PRIVATE)
         migrateHistorySchema()
+        // 2026-12-19：换账号遗留的 progress_ 孤儿（历史清单里没有的）→ 清掉，详情页不再显示旧账号的「看到第N集」
+        runCatching { HistoryStore.purgeOrphanProgress() }
     }
 
     /** 历史行结构版本：清掉缺 seriesId/集数的脏行，补齐秒数/时间字段；只跑一次。 */
