@@ -36,7 +36,7 @@ N = [
 
     # L1 Android
     dict(id="A-SHELL", layer="L1", name="Android App / 导航", summary="初始化、路由栈、侧栏、返回、Pad/TV 适配。", files=["MainActivity.kt", "App.kt", "Screen.kt"]),
-    dict(id="A-HOME", layer="L1", name="Android 首页", summary="三 tab、80dp 紧凑焦点信息条、竖向海报速览网格（TV 8 列/Pad 5 列）；不做首页继续看。Android 2.2.298：焦点信息用本次列表卡片快照，首包写 FreshAudit 对账。Android 2.2.299：取消上游仅 3 部的“猜你喜欢”和“继续发现”分组标题，所有本次卡片统一进网格；一屏可看两排 16 部并露出下一排，自适应高度完整圆角，向下接近底部自动补下一批，不再有横向货架和“获取更多”卡。", files=["HomeFeed.kt", "FreshHomeBootstrap.kt", "FreshDisplayAudit.kt", "Ui.kt"]),
+    dict(id="A-HOME", layer="L1", name="Android 首页", summary="三 tab、80dp 紧凑焦点信息条、竖向海报速览网格（TV 7 列/Pad 5 列）；不做首页继续看。Android 2.2.298：焦点信息用本次列表卡片快照，首包写 FreshAudit 对账。Android 2.2.299/2.2.300：取消上游仅 3 部的“猜你喜欢”和“继续发现”分组标题，所有本次卡片统一进网格；TV 一屏完整显示两排 14 部，7 列放大卡片，自适应高度完整圆角，向下接近底部自动补下一批。", files=["HomeFeed.kt", "FreshHomeBootstrap.kt", "FreshDisplayAudit.kt", "Ui.kt"]),
     dict(id="A-FEED", layer="L1", name="Android 刷剧", summary="整屏连播、上下换剧；Android 2.2.297 TV 首次进入只选三个分类，播放中返回改为简洁底部面板（继续播放默认焦点/退出刷剧/换分类，更多收屏蔽项），打开面板暂停、退出真正回首页并清空现场/预载；首次分类按返回直接退出。Android 2.2.298：邻剧预载按设备内存自适应，窗口内任务复用/升级接管，退出清空并取消旧任务。", files=["FeedScreen.kt", "FeedPreload.kt", "App.kt"]),
     dict(id="A-DETAIL", layer="L1", name="Android 详情页", summary="详情、选集、季、剧评、相关推荐、继续看；fresh 详情先显示，账号状态/历史后台补并局部重试；简介默认两行折叠；选集每 50 集分段；Android 2.2.299 删除“快速跳集”（−10/输入框/+10/跳转）整块，上方选择分段、下方直接显示该段剧集；从播放返回恢复实际播放集与焦点。", files=["DetailScreen.kt"]),
     dict(id="A-PLAYER", layer="L1", name="Android 播放页", summary="起播、队列、预取、无缝切集、看门狗、历史、进度上报；详情走当前活跃新取窗/现拉，失败可重试；控制条聚焦时不自动隐藏，失败重试防连按，TV 媒体键/快进提示补齐。Android 2.2.298：刷剧起播用 takeOrAwait 接管在途预载（6s 总超时，未开始任务直接回退正常取流），低内存电视后续集预取上限 2。", files=["PlayerScreen.kt"]),
@@ -710,7 +710,7 @@ aside{width:310px;flex:0 0 auto;border-right:1px solid var(--line);display:flex;
   <div class="brand"><b>开心果 · 架构世界树</b><span>改前查上下游 · 改后同步这棵树</span></div>
   <input id="q" placeholder="搜索节点 / ID / 文件…  （按 / 聚焦）">
   <div class="tabs"><button id="tabExplore" class="on">探索</button><button id="tabBoard">全景</button><button id="tabReview">评审</button><button id="tabRefactor">合并/拆分</button><button id="tabPlan">修复顺序</button></div>
-  <div class="meta"><span><b id="nCount">0</b> 节点</span><span><b id="eCount">0</b> 条边</span><span><b>PC 1.2.173</b> / <b>Android 2.2.299</b></span></div>
+  <div class="meta"><span><b id="nCount">0</b> 节点</span><span><b id="eCount">0</b> 条边</span><span><b>PC 1.2.173</b> / <b>Android 2.2.300</b></span></div>
 </header>
 <main>
   <aside>

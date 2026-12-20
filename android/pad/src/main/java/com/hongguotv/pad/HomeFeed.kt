@@ -463,7 +463,7 @@ fun HomeScreen(onOpen: (SeriesCard) -> Unit) {
                 )
                 LazyVerticalGrid(
                     state = grid,
-                    columns = GridCells.Fixed(if (isTv) 8 else 5),
+                    columns = GridCells.Fixed(if (isTv) 7 else 5),
                     contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 2.dp, bottom = 24.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -612,13 +612,13 @@ private fun HomeGridSkeleton(grid: LazyGridState, modifier: Modifier = Modifier)
     val isTv = Store.appContext.packageName.endsWith("nativeapp")
     LazyVerticalGrid(
         state = grid,
-        columns = GridCells.Fixed(if (isTv) 8 else 5),
+        columns = GridCells.Fixed(if (isTv) 7 else 5),
         contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 2.dp, bottom = 24.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = modifier,
     ) {
-        items(if (isTv) 16 else 10, key = { "home-card-loading-$it" }) {
+        items(if (isTv) 14 else 10, key = { "home-card-loading-$it" }) {
             HomeCardSkeleton(Modifier.fillMaxWidth())
         }
     }
