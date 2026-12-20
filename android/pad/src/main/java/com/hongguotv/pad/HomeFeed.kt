@@ -1,8 +1,5 @@
 package com.hongguotv.pad
 
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,12 +19,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items as rowItems
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -41,16 +36,13 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -72,28 +64,12 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 
-private const val HOME_DISCOVERY_SHELF = "继续发现"
-private val HOME_CARD_WIDTH = 176.dp
-private val HOME_CARD_HEIGHT = 296.dp
 private val HERO_HOT_RE = Regex("\\d+(?:\\.\\d+)?[万亿]?")
 
 fun preferredHomeTab(): HomeTab =
     UiMemo.homeTabName.takeIf { it.isNotEmpty() }
         ?.let { name -> runCatching { HomeTab.valueOf(name) }.getOrNull() }
         ?: HomeTab.Comic
-
-private fun appendShelf(
-    shelves: List<FeedShelf>,
-    title: String,
-    cards: List<SeriesCard>,
-): List<FeedShelf> {
-    if (cards.isEmpty()) return shelves
-    val cleanTitle = title.trim().ifBlank { HOME_DISCOVERY_SHELF }
-    val idx = shelves.indexOfFirst { it.title == cleanTitle }
-    if (idx < 0) return shelves + FeedShelf(cleanTitle, cards.distinctBy { it.seriesId })
-    val merged = (shelves[idx].cards + cards).distinctBy { it.seriesId }
-    return shelves.toMutableList().also { it[idx] = shelves[idx].copy(cards = merged) }
-}
 
 private fun homeMetaLine(card: SeriesCard): String {
     val parts = buildList {
@@ -134,7 +110,6 @@ private fun heroSummary(card: SeriesCard): SeriesDetail {
 fun HomeScreen(onOpen: (SeriesCard) -> Unit) {
     var tab by remember { mutableStateOf(preferredHomeTab()) }
     var cards by remember { mutableStateOf<List<SeriesCard>>(emptyList()) }
-    var shelves by remember { mutableStateOf<List<FeedShelf>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var loadingMore by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -211,7 +186,6 @@ fun HomeScreen(onOpen: (SeriesCard) -> Unit) {
         excludeSeenOnNextLoad = false
         UiMemo.homeTabName = tab.name
         cards = emptyList()
-        shelves = emptyList()
         cursor = null
         hasMore = true
         loadMoreError = null
@@ -265,27 +239,6 @@ fun HomeScreen(onOpen: (SeriesCard) -> Unit) {
                 if (fresh.isNotEmpty()) {
                     val merged = (cards + fresh).distinctBy { it.seriesId }
                     cards = merged
-                    val freshIds = fresh.mapTo(mutableSetOf()) { it.seriesId }
-                    val claimed = mutableSetOf<String>()
-                    var nextShelves = shelves
-                    if (rounds == 0 && current.shelves.isNotEmpty()) {
-                        current.shelves.forEach { source ->
-                            val groupCards = source.cards.filter {
-                                it.seriesId in freshIds && claimed.add(it.seriesId)
-                            }
-                            if (groupCards.isNotEmpty()) {
-                                nextShelves = appendShelf(nextShelves, source.title, groupCards)
-                            }
-                        }
-                    }
-                    val remaining = fresh.filter { it.seriesId !in claimed }
-                    if (remaining.isNotEmpty()) {
-                        nextShelves = appendShelf(nextShelves, HOME_DISCOVERY_SHELF, remaining)
-                    }
-                    if (nextShelves.isEmpty()) {
-                        nextShelves = appendShelf(emptyList(), HOME_DISCOVERY_SHELF, fresh)
-                    }
-                    shelves = nextShelves
                     cursor = current
                     hasMore = current.hasMore
                     if (!firstCommitted) {
@@ -346,9 +299,6 @@ fun HomeScreen(onOpen: (SeriesCard) -> Unit) {
 
         loadingMore = false
         loading = false
-        if (shelves.isEmpty() && cards.isNotEmpty()) {
-            shelves = listOf(FeedShelf(HOME_DISCOVERY_SHELF, cards))
-        }
         if (firstCommitted && cards.size < 12 && hasMore) {
             loadMoreError = "还有最新内容没加载出来"
         }
@@ -395,7 +345,6 @@ fun HomeScreen(onOpen: (SeriesCard) -> Unit) {
             val fresh = next.cards.filter { it.seriesId.isNotBlank() && seen.add(it.seriesId) }
             if (fresh.isNotEmpty()) {
                 cards = (cards + fresh).distinctBy { it.seriesId }
-                shelves = appendShelf(shelves, HOME_DISCOVERY_SHELF, fresh)
             }
             cursor = next
             hasMore = next.hasMore
@@ -408,6 +357,28 @@ fun HomeScreen(onOpen: (SeriesCard) -> Unit) {
             loadMoreError = "下一批最新内容没加载出来"
         }
         loadingMore = false
+    }
+
+    // 竖向网格接近底部时自动补下一批，用户只需一直按方向下，不再需要末尾单独的「获取更多」卡片。
+    LaunchedEffect(tab, grid) {
+        snapshotFlow {
+            val info = grid.layoutInfo
+            (info.visibleItemsInfo.lastOrNull()?.index ?: -1) to info.totalItemsCount
+        }
+            .distinctUntilChanged()
+            .collect { (lastVisible, total) ->
+                if (
+                    total > 0 &&
+                    lastVisible >= total - 9 &&
+                    !loading &&
+                    !loadingMore &&
+                    loadMoreError == null &&
+                    hasMore &&
+                    cards.isNotEmpty()
+                ) {
+                    loadMoreNonce++
+                }
+            }
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -487,62 +458,37 @@ fun HomeScreen(onOpen: (SeriesCard) -> Unit) {
                     showArrows = !isTv,
                     onPrev = { stepHero(-1) },
                     onNext = { stepHero(1) },
-                    modifier = Modifier.fillMaxWidth().height(230.dp)
-                        .padding(start = 24.dp, end = 24.dp, bottom = 12.dp),
+                    modifier = Modifier.fillMaxWidth().height(80.dp)
+                        .padding(start = 24.dp, end = 24.dp, bottom = 8.dp),
                 )
                 LazyVerticalGrid(
                     state = grid,
-                    columns = GridCells.Fixed(1),
-                    contentPadding = PaddingValues(start = 24.dp, end = 24.dp, bottom = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    columns = GridCells.Fixed(if (isTv) 8 else 5),
+                    contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 2.dp, bottom = 24.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.fillMaxWidth().weight(1f),
                 ) {
-                    gridItemsIndexed(shelves, key = { _, shelf -> shelf.title }) { index, shelf ->
-                        Column(Modifier.fillMaxWidth()) {
-                            Row(
-                                Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                Text(
-                                    shelf.title,
-                                    color = TextMain,
-                                    fontSize = 19.sp,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                                Text(
-                                    "本次返回 ${shelf.cards.size} 部",
-                                    color = TextDim,
-                                    fontSize = 13.sp,
-                                )
-                            }
-                            LazyRow(
-                                contentPadding = PaddingValues(end = 18.dp, top = 4.dp, bottom = 6.dp),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                rowItems(shelf.cards, key = { it.seriesId }) { card ->
-                                    HomeShelfCard(
-                                        card = card,
-                                        onFocus = { selectHero(card) },
-                                        onClick = { onOpen(card) },
-                                    )
-                                }
-                                if (index == shelves.lastIndex &&
-                                    (hasMore || loadingMore || loadMoreError != null)
-                                ) {
-                                    item(key = "home-more") {
-                                        HomeMoreCard(
-                                            loading = loadingMore,
-                                            error = loadMoreError,
-                                            onClick = {
-                                                loadMoreError = null
-                                                loadMoreNonce++
-                                            },
-                                        )
-                                    }
-                                }
-                            }
+                    items(cards, key = { it.seriesId }) { card ->
+                        HomeShelfCard(
+                            card = card,
+                            onFocus = { selectHero(card) },
+                            onClick = { onOpen(card) },
+                        )
+                    }
+                    if (loadingMore || loadMoreError != null) {
+                        item(
+                            key = "home-load-footer",
+                            span = { GridItemSpan(maxLineSpan) },
+                        ) {
+                            HomeLoadFooter(
+                                loading = loadingMore,
+                                error = loadMoreError,
+                                onRetry = {
+                                    loadMoreError = null
+                                    loadMoreNonce++
+                                },
+                            )
                         }
                     }
                 }
@@ -557,28 +503,15 @@ private fun HomeShelfCard(
     onFocus: () -> Unit,
     onClick: () -> Unit,
 ) {
-    var cardFocused by remember { mutableStateOf(false) }
-    val focusScale by animateFloatAsState(
-        targetValue = if (cardFocused) 1.05f else 1f,
-        animationSpec = tween(180, easing = FastOutSlowInEasing),
-        label = "cardFocusScale",
-    )
     Box(
-        Modifier
-            .onFocusChanged {
-                cardFocused = it.hasFocus
-                if (it.hasFocus) onFocus()
-            }
-            .graphicsLayer {
-                scaleX = focusScale
-                scaleY = focusScale
-            },
+        Modifier.fillMaxWidth().onFocusChanged {
+            if (it.hasFocus) onFocus()
+        },
     ) {
         SeriesCardView(
             card = card,
-            modifier = Modifier.width(HOME_CARD_WIDTH),
+            modifier = Modifier.fillMaxWidth(),
             showHeat = true,
-            cardHeight = HOME_CARD_HEIGHT,
             metaLine = homeMetaLine(card),
             emphasis = true,
             onClick = onClick,
@@ -587,42 +520,39 @@ private fun HomeShelfCard(
 }
 
 @Composable
-private fun HomeMoreCard(
+private fun HomeLoadFooter(
     loading: Boolean,
     error: String?,
-    onClick: () -> Unit,
+    onRetry: () -> Unit,
 ) {
     Box(
-        Modifier
-            .width(HOME_CARD_WIDTH)
-            .height(HOME_CARD_HEIGHT)
-            .clip(RoundedCornerShape(14.dp))
-            .background(Panel)
-            .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(14.dp))
-            .clickable(enabled = !loading) { onClick() }
-            .padding(18.dp),
+        Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text(
-                when {
-                    loading -> "加载中…"
-                    error != null -> "重试加载更多"
-                    else -> "获取更多"
-                },
-                color = TextMain,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Text(
-                error ?: if (loading) "正在获取下一批最新内容" else "继续发现当前分类的最新作品",
-                color = TextDim,
-                fontSize = 13.sp,
-                lineHeight = 18.sp,
-            )
+        if (loading) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                LoadingSpinner(size = 22.dp, stroke = 2.5.dp)
+                Text("正在加载更多…", color = TextDim, fontSize = 14.sp)
+            }
+        } else if (error != null) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(error, color = Warm, fontSize = 14.sp, lineHeight = 20.sp)
+                ListPillButton(
+                    text = "重试加载更多",
+                    onClick = onRetry,
+                    fillColor = PanelHi,
+                    contentColor = TextMain,
+                    borderColor = Color(0x55FFFFFF),
+                    padHeight = null,
+                    padFontSize = 14.sp,
+                )
+            }
         }
     }
 }
@@ -649,31 +579,29 @@ private fun HomeHeroSkeleton() {
     Box(
         Modifier
             .fillMaxWidth()
-            .height(230.dp)
-            .padding(start = 24.dp, end = 24.dp, bottom = 12.dp)
+            .height(80.dp)
+            .padding(start = 24.dp, end = 24.dp, bottom = 8.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(Panel),
     ) {
         Row(
-            Modifier.fillMaxSize().padding(20.dp),
-            horizontalArrangement = Arrangement.spacedBy(24.dp),
+            Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
                 Modifier
                     .fillMaxHeight()
                     .aspectRatio(3f / 4f)
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(8.dp))
                     .background(CoverPlaceholder),
             )
             Column(
                 Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
-                Box(Modifier.fillMaxWidth(0.35f).height(16.dp).clip(RoundedCornerShape(6.dp)).background(CoverPlaceholder))
-                Box(Modifier.fillMaxWidth(0.68f).height(34.dp).clip(RoundedCornerShape(8.dp)).background(CoverPlaceholder))
-                Box(Modifier.fillMaxWidth(0.82f).height(18.dp).clip(RoundedCornerShape(6.dp)).background(CoverPlaceholder))
-                Box(Modifier.fillMaxWidth(0.74f).height(18.dp).clip(RoundedCornerShape(6.dp)).background(CoverPlaceholder))
+                Box(Modifier.fillMaxWidth(0.48f).height(20.dp).clip(RoundedCornerShape(6.dp)).background(CoverPlaceholder))
+                Box(Modifier.fillMaxWidth(0.66f).height(15.dp).clip(RoundedCornerShape(5.dp)).background(CoverPlaceholder))
             }
         }
     }
@@ -681,26 +609,17 @@ private fun HomeHeroSkeleton() {
 
 @Composable
 private fun HomeGridSkeleton(grid: LazyGridState, modifier: Modifier = Modifier) {
+    val isTv = Store.appContext.packageName.endsWith("nativeapp")
     LazyVerticalGrid(
         state = grid,
-        columns = GridCells.Fixed(1),
-        contentPadding = PaddingValues(start = 24.dp, end = 24.dp, bottom = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        columns = GridCells.Fixed(if (isTv) 8 else 5),
+        contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 2.dp, bottom = 24.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = modifier,
     ) {
-        items(2, key = { "shelf-loading-$it" }) { shelf ->
-            Column(Modifier.fillMaxWidth()) {
-                Box(
-                    Modifier.width(120.dp).height(22.dp)
-                        .clip(RoundedCornerShape(7.dp)).background(Panel),
-                )
-                Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    repeat(3) {
-                        HomeCardSkeleton(Modifier.width(HOME_CARD_WIDTH))
-                    }
-                }
-            }
+        items(if (isTv) 16 else 10, key = { "home-card-loading-$it" }) {
+            HomeCardSkeleton(Modifier.fillMaxWidth())
         }
     }
 }
@@ -720,51 +639,28 @@ private fun HomeHero(
 ) {
     val title = detail?.title?.takeIf { it.isNotEmpty() } ?: card?.title.orEmpty()
     val hot = detail?.hotScore.orEmpty()
-    val followed = detail?.followedCount.orEmpty()
     val epCount = detail?.episodeCount ?: card?.episodeCount ?: 0
     val updateTag = detail?.subTitles?.firstOrNull().orEmpty()
-    val tags = detail?.tags.orEmpty().take(3)
-    val intro = detail?.intro.orEmpty()
     val cover = card?.cover.orEmpty()
 
     Box(
         modifier
             .clip(RoundedCornerShape(12.dp))
-            .background(Bg),
+            .background(Panel),
     ) {
-        if (cover.isNotEmpty()) {
-            AsyncImage(
-                model = cover,
-                contentDescription = null,
-                modifier = Modifier.matchParentSize().scale(1.25f),
-                contentScale = ContentScale.Crop,
-            )
-        }
-        Box(
-            Modifier
-                .matchParentSize()
-                .background(
-                    Brush.horizontalGradient(
-                        0f to Color(0xFA0B0A0C),
-                        0.45f to Color(0xC60B0A0C),
-                        0.78f to Color(0x8C0B0A0C),
-                        1f to Color(0x4D0B0A0C),
-                    ),
-                ),
-        )
         Row(
             Modifier
                 .fillMaxSize()
-                .padding(horizontal = 20.dp, vertical = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(24.dp),
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
                 Modifier
                     .fillMaxHeight()
                     .aspectRatio(3f / 4f)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Panel),
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(CoverPlaceholder),
             ) {
                 if (cover.isNotEmpty()) {
                     AsyncImage(
@@ -776,44 +672,48 @@ private fun HomeHero(
                 }
             }
             Column(
-                Modifier.weight(1f).fillMaxHeight(),
-                verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.Top),
+                Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
             ) {
-                if (tags.isNotEmpty()) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        tags.forEach { tag ->
-                            Text(tag, color = TextDim, fontSize = 14.sp)
-                        }
-                    }
-                }
-                Text(
-                    title,
-                    color = TextMain,
-                    fontSize = 28.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        title,
+                        color = TextMain,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        "${position + 1} / $count",
+                        color = TextDim,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(start = 10.dp),
+                    )
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (score.isNotEmpty()) {
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            verticalAlignment = Alignment.Bottom,
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
                                 score,
                                 color = Star,
-                                fontSize = 22.sp,
+                                fontSize = 17.sp,
                                 fontWeight = FontWeight.Bold,
                             )
                             if (scoreCount > 0) {
                                 Text(
                                     "${formatCount(scoreCount.toString())}人评分",
                                     color = TextDim,
-                                    fontSize = 14.sp,
+                                    fontSize = 12.sp,
                                 )
                             }
                         }
@@ -825,57 +725,29 @@ private fun HomeHero(
                         ) {
                             FlameIcon(14.dp)
                             Text(
-                                "红果热度值${formatCountPrecise(hot)}",
+                                "热度${formatCountPrecise(hot)}",
                                 color = Warm,
-                                fontSize = 15.sp,
+                                fontSize = 13.sp,
                             )
                         }
                     }
-                    if (followed.isNotEmpty()) {
-                        Text(
-                            "${formatCountPrecise(followed)}人追剧",
-                            color = TextDim,
-                            fontSize = 15.sp,
-                        )
-                    }
                     if (updateTag.isNotEmpty()) {
-                        Text(updateTag, color = TextDim, fontSize = 15.sp)
+                        Text(updateTag, color = TextDim, fontSize = 13.sp, maxLines = 1)
                     } else if (epCount > 0) {
-                        Text("全${epCount}集", color = TextDim, fontSize = 15.sp)
+                        Text("全${epCount}集", color = TextDim, fontSize = 13.sp)
                     }
                 }
-                if (intro.isNotEmpty()) {
-                    Text(
-                        intro,
-                        color = Color(0xFFD0D0D4),
-                        fontSize = 16.sp,
-                        lineHeight = 22.sp,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+            }
+            if (showArrows && count > 1) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    HeroArrowButton(-1, "上一部", onPrev)
+                    HeroArrowButton(1, "下一部", onNext)
                 }
             }
         }
-        if (showArrows && count > 1) {
-            Row(
-                Modifier.fillMaxWidth().align(Alignment.Center).padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                HeroArrowButton(-1, "上一部", onPrev)
-                Spacer(Modifier.weight(1f))
-                HeroArrowButton(1, "下一部", onNext)
-            }
-        }
-        Text(
-            "${position + 1} / $count",
-            color = TextMain,
-            fontSize = 13.sp,
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(start = 24.dp, bottom = 14.dp)
-                .background(Color(0x99000000), RoundedCornerShape(50))
-                .padding(horizontal = 12.dp, vertical = 4.dp),
-        )
     }
 }
 

@@ -36,12 +36,12 @@ N = [
 
     # L1 Android
     dict(id="A-SHELL", layer="L1", name="Android App / 导航", summary="初始化、路由栈、侧栏、返回、Pad/TV 适配。", files=["MainActivity.kt", "App.kt", "Screen.kt"]),
-    dict(id="A-HOME", layer="L1", name="Android 首页", summary="三 tab、230dp hero、TV 横向货架；不做首页继续看。Android 2.2.297：保留上游 cell_name 分组与顺序，Hero 缩小、卡片 176×296dp，卡片显示本次响应的更新文案/推荐理由/榜单名次；末尾“获取更多”显式续拉；保留静态骨架、预发接管、换一批完整去重和回前台刷新。Android 2.2.298：Hero 改由本次列表卡片快照即时生成，切换不拉完整详情，仅后台取一次剧评评分；首包写 FreshAudit 对账哈希与 stale 数。", files=["HomeFeed.kt", "FreshHomeBootstrap.kt", "FreshDisplayAudit.kt", "Ui.kt"]),
+    dict(id="A-HOME", layer="L1", name="Android 首页", summary="三 tab、80dp 紧凑焦点信息条、竖向海报速览网格（TV 8 列/Pad 5 列）；不做首页继续看。Android 2.2.298：焦点信息用本次列表卡片快照，首包写 FreshAudit 对账。Android 2.2.299：取消上游仅 3 部的“猜你喜欢”和“继续发现”分组标题，所有本次卡片统一进网格；一屏可看两排 16 部并露出下一排，自适应高度完整圆角，向下接近底部自动补下一批，不再有横向货架和“获取更多”卡。", files=["HomeFeed.kt", "FreshHomeBootstrap.kt", "FreshDisplayAudit.kt", "Ui.kt"]),
     dict(id="A-FEED", layer="L1", name="Android 刷剧", summary="整屏连播、上下换剧；Android 2.2.297 TV 首次进入只选三个分类，播放中返回改为简洁底部面板（继续播放默认焦点/退出刷剧/换分类，更多收屏蔽项），打开面板暂停、退出真正回首页并清空现场/预载；首次分类按返回直接退出。Android 2.2.298：邻剧预载按设备内存自适应，窗口内任务复用/升级接管，退出清空并取消旧任务。", files=["FeedScreen.kt", "FeedPreload.kt", "App.kt"]),
-    dict(id="A-DETAIL", layer="L1", name="Android 详情页", summary="详情、选集、季、剧评、相关推荐、继续看；Android 2.2.297：fresh 详情先显示，账号状态/历史后台补并局部重试；简介默认两行折叠；选集每 50 集分段、快速跳集、±10 集/数字输入；从播放返回恢复实际播放集与焦点。", files=["DetailScreen.kt"]),
+    dict(id="A-DETAIL", layer="L1", name="Android 详情页", summary="详情、选集、季、剧评、相关推荐、继续看；fresh 详情先显示，账号状态/历史后台补并局部重试；简介默认两行折叠；选集每 50 集分段；Android 2.2.299 删除“快速跳集”（−10/输入框/+10/跳转）整块，上方选择分段、下方直接显示该段剧集；从播放返回恢复实际播放集与焦点。", files=["DetailScreen.kt"]),
     dict(id="A-PLAYER", layer="L1", name="Android 播放页", summary="起播、队列、预取、无缝切集、看门狗、历史、进度上报；详情走当前活跃新取窗/现拉，失败可重试；控制条聚焦时不自动隐藏，失败重试防连按，TV 媒体键/快进提示补齐。Android 2.2.298：刷剧起播用 takeOrAwait 接管在途预载（6s 总超时，未开始任务直接回退正常取流），低内存电视后续集预取上限 2。", files=["PlayerScreen.kt"]),
     dict(id="A-CHROME", layer="L1", name="Android 播放控制条", summary="进度条、播放/暂停、上下集、倍速、清晰度、选集、弹幕设置；更多菜单首焦进入评论项。", files=["PlayerChrome.kt"]),
-    dict(id="A-MISC", layer="L1", name="Android 其余页面", summary="找剧、排行、新剧、历史、收藏/点赞、追更、预约、我的、设置、演职员；UiMemo 只保留选择/滚动；Android 2.2.297 找剧筛选按钮改为 52dp 高对比主入口（默认收起但显眼、已选徽标、重置按钮放大、遥控器可达），TV 最近搜索/联想，搜索筛选变更立即清旧结果。Android 2.2.298：TV 全站统一 48dp 控件/16sp 主字号与错误重试落焦；登录态收藏每 4 部并发现拉 fresh 详情，首批即显示、部分失败可重试；旧协程回写加代次校验。", files=["FindScreens.kt", "RankScreens.kt", "NewScreens.kt", "RecordsScreens.kt", "FollowScreens.kt", "AccountScreens.kt", "SettingsScreen.kt", "CreatorScreens.kt"]),
+    dict(id="A-MISC", layer="L1", name="Android 其余页面", summary="找剧、排行、新剧、历史、收藏/点赞、追更、预约、我的、设置、演职员；UiMemo 只保留选择/滚动；Android 2.2.298 TV 全站统一 48dp/16sp、错误重试落焦，收藏每 4 部并发现拉 fresh 详情。Android 2.2.299：出品方/演职员页资料+全部作品增加 15 分钟内存缓存（最多 32 个，用户明确授权），同出品方返回立即显示并保留滚动位置，过期/失败重试才重拉。", files=["FindScreens.kt", "RankScreens.kt", "NewScreens.kt", "RecordsScreens.kt", "FollowScreens.kt", "AccountScreens.kt", "SettingsScreen.kt", "CreatorScreens.kt"]),
     dict(id="A-SOCIAL", layer="L1", name="Android 评论/弹幕/打赏", summary="单集评论、剧评、弹幕窗口/发送、打赏码。Android 2.2.298：TV 评论改焦点组，关闭/重试/回复/收起明确落焦，正文 16sp；回复可遥控展开、失败重试，发送绑定剧集/评论/代次防止旧响应串台。", files=["CommentsPanel.kt", "Danmaku.kt", "DonateDialog.kt"]),
     dict(id="A-LOGIN", layer="L1", name="Android 登录/配对", summary="短信 MFA、账号 cookies、匹配码。Android 2.2.298：TV 配对码输入框 52dp，先聚焦确定后再调键盘、返回先收键盘；失败可重试并落焦，退出后旧配对响应丢弃。", files=["Login.kt", "LoginScreen.kt: 账号区"]),
 
@@ -112,7 +112,7 @@ N = [
     # -- L1/L2 Android 补 --
     dict(id="A-INIT", layer="L1", name="Android 启动/初始化/权限/生命周期", summary="Store.init 清旧卡片/feed-cache；注入 App 全局态后在 setContent 前预发首页 fresh 请求；LogUploader.start、DeviceResolver.init(Go取流)；公告/flags/更新/历史合并/找剧预热等让路到首页首新鲜包之后；onStart/onStop→AppLifecycle(退后台暂停)；Android13+ 通知权限与 FollowNotifyWorker 12h 保持。", files=["MainActivity.kt", "FreshHomeBootstrap.kt", "FollowNotifyWorker.kt:schedule", "App.kt"]),
     dict(id="A-TV-FOCUS", layer="L1", name="TV 焦点体系 / 遥控器键位", summary="TvRoot 整屏单点焦点框(TvFocusFrame)；侧栏 NavRail 锁+1dp 焦点跳板+返回语义(压栈出栈/进板块回导航层/顶层再退出)；播放器 tvKeys/feedKeys/媒体键 KEYCODE_MEDIA_*/数字键快进；Pad 不锁、无焦点框、触屏优先。Android 2.2.298：全站 TV 控件统一 48dp/主字号 16sp，列表卡与操作加焦点框；管理/重试等节点替换时做焦点交接，错误态自动聚焦重试。", files=["Theme.kt:TvRoot/TvFocusFrame", "App.kt:NavRail/BackHandler", "PlayerScreen.kt:tvKeys/feedKeys"]),
-    dict(id="A-MEMO", layer="L2", name="浏览状态记忆 UiMemo", summary="面板只保留用户所在位置：刷剧活跃会话(feedTab/cursor/cards/page/feedReturnKeep)、各列表滚动、页签/筛选/搜索词/日期/焦点锚点；不保存首页/榜单/新剧/日历/收藏/点赞/追更/预约/演职员的业务卡片或详情，返回必现拉。", files=["UiMemo.kt"]),
+    dict(id="A-MEMO", layer="L2", name="浏览状态记忆 UiMemo", summary="面板只保留用户所在位置：刷剧活跃会话(feedTab/cursor/cards/page/feedReturnKeep)、各列表滚动、页签/筛选/搜索词/日期/焦点锚点；不保存首页/榜单/新剧/日历/收藏/点赞/追更/预约/演职员的业务卡片或详情，返回必现拉。Android 2.2.299 唯一业务缓存例外：CreatorCache 15 分钟保存出品方资料+作品并由 UiMemo.creatorGrid 恢复滚动；其它列表不适用。", files=["UiMemo.kt"]),
     dict(id="A-PLAY-SESSION", layer="L2", name="播放页状态分层", summary="UI 状态(PlayerUiState：控制条/浮层/提示/评论/输入) 与 单集会话(PlaybackSession：preparedIndex/tiers/curDef/duration/preparing/failed/attempt/switching) 分层；UI 只订阅状态。", files=["PlaybackSession.kt", "PlayerUiState.kt"]),
     dict(id="A-PLAY-SOURCE", layer="L2", name="选档 / 预取编排", summary="ReadyEpisode/buildReady/nextup：选档上限、拉头部+样本表+本地代理、按集号判重、N+1 未就绪即停(禁预排 N+2 防跳集)、dropReady 关代理；详情页预热前 2 集档位让服务端提前转码。", files=["PlaybackSourcePlanner.kt", "PlayerScreen.kt:buildReady"]),
     # -- L3 共享核心补（shared 单源）--
@@ -710,7 +710,7 @@ aside{width:310px;flex:0 0 auto;border-right:1px solid var(--line);display:flex;
   <div class="brand"><b>开心果 · 架构世界树</b><span>改前查上下游 · 改后同步这棵树</span></div>
   <input id="q" placeholder="搜索节点 / ID / 文件…  （按 / 聚焦）">
   <div class="tabs"><button id="tabExplore" class="on">探索</button><button id="tabBoard">全景</button><button id="tabReview">评审</button><button id="tabRefactor">合并/拆分</button><button id="tabPlan">修复顺序</button></div>
-  <div class="meta"><span><b id="nCount">0</b> 节点</span><span><b id="eCount">0</b> 条边</span><span><b>PC 1.2.173</b> / <b>Android 2.2.298</b></span></div>
+  <div class="meta"><span><b id="nCount">0</b> 节点</span><span><b id="eCount">0</b> 条边</span><span><b>PC 1.2.173</b> / <b>Android 2.2.299</b></span></div>
 </header>
 <main>
   <aside>

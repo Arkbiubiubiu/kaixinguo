@@ -3,7 +3,7 @@
 > **维护铁律**：每次改动软件（任何模块 / 参数 / 流程）都必须同步更新本树对应节点，并重跑 `docs/build_tech_tree.py` + `tools/check_tree.py` 并 scp `tech-tree.html` 到 `/srv/hgtv-update/`，保证这棵树永远等于最新、最准。**三处同步铁律：每一次更新/动作/修改/优化/发版后，本机工作区 ↔ GitHub（commit+push，HEAD==origin/main）↔ 服务器 /srv/hgtv-update（scp 后回读 sha256）必须是同一份。**
 
 > 基线：2026-12-19
-> PC 1.2.173 · Android 2.2.298（Pad/TV 同一套源码）· 服务端 8080(static/admin)/8082(api)/8081(dual)/9110/9118
+> PC 1.2.173 · Android 2.2.299（Pad/TV 同一套源码）· 服务端 8080(static/admin)/8082(api)/8081(dual)/9110/9118
 >
 > HTML 由 `docs/build_tech_tree.py` 生成；改完节点/边后运行它重新生成 `tech-tree.html`。
 > 修复顺序见 `docs/REMEDIATION_PLAN.md`，线上在运行看板「架构世界树 → 修复顺序」。
@@ -102,12 +102,12 @@
 | ID | 节点 | 关键文件 | 职责 | 上游 | 下游 |
 |---|---|---|---|---|---|
 | `A-SHELL` | App/导航/侧栏 | `MainActivity.kt`, `App.kt`, `Screen.kt` | 初始化、路由栈、侧栏、返回、Pad/TV 适配 | `S-PAD`, `S-TV` | `A-HOME`…`A-LOGIN` |
-| `A-HOME` | 首页 | `HomeFeed.kt`, `FreshHomeBootstrap.kt`, `FreshDisplayAudit.kt`, `Ui.kt` | 三 tab、230dp hero、TV 横向货架；不做首页继续看；保留上游分组/顺序、更新文案/推荐理由/名次；末尾“获取更多”；静态骨架、预发接管、换一批完整去重、回前台刷新；2.2.298 Hero 用本次列表快照即时摘要（切换不拉完整详情，仅取剧评评分），首包写 FreshAudit 对账 | `A-SHELL` | `D-CATALOG`, `D-DETAIL` |
+| `A-HOME` | 首页 | `HomeFeed.kt`, `FreshHomeBootstrap.kt`, `FreshDisplayAudit.kt`, `Ui.kt` | 三 tab、80dp 紧凑焦点信息条、竖向海报速览网格（TV 8 列/Pad 5 列）；不做首页继续看；2.2.298 焦点信息用本次列表快照，首包写 FreshAudit；2.2.299 取消“猜你喜欢”和“继续发现”分组标题统一进网格，一屏两排 16 部+下一排露出，卡片自适应完整圆角，向下自动补下一批，无横向货架/“获取更多” | `A-SHELL` | `D-CATALOG`, `D-DETAIL` |
 | `A-FEED` | 刷剧 | `FeedScreen.kt`, `FeedPreload.kt`, `App.kt` | 整屏连播、上下换剧；TV 首次只选三个分类，播放中返回为简洁底部面板；打开面板暂停、退出真正回首页并清空现场/预载；2.2.298 邻剧预载按内存自适应、窗口内任务复用/升级接管，退出取消旧任务 | `A-SHELL` | `D-CATALOG`, `D-PLAY`, `X-AN-CACHE` |
-| `A-DETAIL` | 详情页 | `DetailScreen.kt` | 详情、选集、季、剧评、相关推荐、继续看；fresh 详情先显示，账号状态/历史后台补并局部重试；简介折叠、每 50 集分段、快速跳集、返回实际播放集焦点 | `A-HOME` 等 | `D-DETAIL`, `D-PLAY` |
+| `A-DETAIL` | 详情页 | `DetailScreen.kt` | 详情、选集、季、剧评、相关推荐、继续看；fresh 详情先显示，账号状态/历史后台补并局部重试；简介折叠、每 50 集分段、返回实际播放集焦点；2.2.299 删除“快速跳集”整块，上方选分段、下方直接显示该段剧集 | `A-HOME` 等 | `D-DETAIL`, `D-PLAY` |
 | `A-PLAYER` | 播放页 | `PlayerScreen.kt` | 起播、队列、预取、无缝切集、看门狗、历史、进度上报；活跃详情短窗/现拉、重试防连按、媒体键；2.2.298 刷剧起播用 takeOrAwait 接管在途预载（6s 总超时），低内存电视后续集预取上限 2 | `A-DETAIL`, `A-HOME` | `D-PLAY`, `D-HISTORY`, `X-AN-EXO` |
 | `A-CHROME` | 播放控制条 | `PlayerChrome.kt` | 进度条、播放/暂停、上下集、倍速、清晰度、选集、弹幕设置 | `A-PLAYER` | `D-PLAY`, `D-SOCIAL` |
-| `A-MISC` | 其余页面 | `FindScreens.kt`、`RankScreens.kt`、`NewScreens.kt`、`RecordsScreens.kt`、`FollowScreens.kt`、`AccountScreens.kt`、`SettingsScreen.kt`、`CreatorScreens.kt` | 找剧、排行、新剧、历史、收藏/点赞、追更、预约、我的、设置、演职员；找剧筛选按钮 52dp 高对比主入口、已选徽标、重置放大、遥控器可达；2.2.298 TV 全站统一 48dp 控件/16sp 主字号、焦点框与错误重试落焦；收藏每 4 部并发现拉 fresh 详情，首批即显示、部分失败可重试，旧协程回写加代次校验 | `A-SHELL` | `D-CATALOG`, `D-HISTORY`, `D-ACCOUNT`, `D-SETTINGS` |
+| `A-MISC` | 其余页面 | `FindScreens.kt`、`RankScreens.kt`、`NewScreens.kt`、`RecordsScreens.kt`、`FollowScreens.kt`、`AccountScreens.kt`、`SettingsScreen.kt`、`CreatorScreens.kt` | 找剧、排行、新剧、历史、收藏/点赞、追更、预约、我的、设置、演职员；2.2.298 TV 全站 48dp/16sp、错误重试落焦，收藏每 4 部并发现拉 fresh 详情；2.2.299 出品方/演职员页资料+全部作品 15 分钟内存缓存（最多 32 个），同出品方返回即显并保留滚动 | `A-SHELL` | `D-CATALOG`, `D-HISTORY`, `D-ACCOUNT`, `D-SETTINGS` |
 | `A-SOCIAL` | 评论/弹幕/打赏 | `CommentsPanel.kt`, `Danmaku.kt`, `DonateDialog.kt` | 单集评论、剧评、弹幕窗口/发送、打赏码；2.2.298 TV 评论焦点组、48dp 操作、回复展开/失败重试，发送绑定剧集/评论/代次防串台 | `A-PLAYER`, `A-MISC` | `D-SOCIAL` |
 | `A-LOGIN` | 登录/配对 | `Login.kt`, `LoginScreen.kt` 账号区 | 短信 MFA、账号 cookies、匹配码；2.2.298 TV 配对码 52dp 输入框，先聚焦确定后再调键盘、返回先收键盘，失败重试落焦 | `A-MISC` | `D-ACCOUNT`, `C-API` |
 
@@ -422,6 +422,8 @@ flowchart LR
     - 用户要求“每次进入刷剧必须现拉”：从菜单/切 tab 进入一律 loading、清空旧列表并 `Api.firstPage(..., refresh=true)`；服务端 `refresh=true` 会让 relay 丢掉该 URL 的缓存、绕开 `tab/v` 15min / `cell/change` 5min。只有从详情/评论返回同一次刷剧会话才保留当前剧/位置（`feedReturnKeep`）。
     - Android 2.2.296 已删除 `FeedCache` 与启动预热；从侧栏/菜单/切分类重新进刷剧一律清空现拉，只有从详情/播放直接返回同一活跃会话才恢复现场。`UiMemo` 不再保存任何页面的业务卡片或详情。
     - 首页当前固定为 `HomeTab`（推荐/漫剧/真人剧），不再有“继续看 / 下一部 / 自动续播”入口；首页只显示静态骨架或本次 fresh 响应。
+    - 首页 2.2.299：上游 `cell_name=猜你喜欢` 只有 3 部，不再单独成模块，“继续发现”分组标题也取消；所有本次卡片统一进竖向速览网格（TV 8 列/Pad 5 列），顶部仅保留 80dp 紧凑焦点信息条，一屏看两排 16 部并露出下一排；卡片不定高、完整圆角，向下接近底部自动加载下一批。
+    - 出品方/演职员页 2.2.299：用户明确授权可缓存，资料+全部作品内存缓存 15 分钟（最多 32 个）；同一出品方返回立即显示并保留 `UiMemo.creatorGrid` 滚动，过期/手动重试才重拉。其它业务列表不适用。
     - 首页/榜单/找剧/新剧/收藏等 Android 列表强制 `refresh=true`，并只接受 `cached=false, age=0`；否则直连现取或报错重试。首页骨架先出，首包 3 张先落位，剩余槽位继续骨架补新卡；换一批用本轮已见 ID 去重。
     - 刷剧预载（2.2.298）：普通设备预载当前项+后 4 部、前 2 部完整预载；低内存电视压到后 2 部、仅当前项完整预载。同一部剧只跑一个任务，轻量预载升级完整会先等旧任务退出；刷剧起播用 `takeOrAwait` 最多等 6 秒，未开始任务直接回退正常取流；离开/切分类取消 `inFlight` 与 `retiring` 并关闭所有 `RemoteVideo`。
     - TV 刷剧键位：↑/↓ 换剧、← 当前剧详情、→ 当前剧完整播放页（`Screen.Play(seriesId,1)`，普通播放器/完整选集）、确定暂停、返回退出；从完整播放页返回保留刷剧现场。
@@ -647,7 +649,7 @@ flowchart LR
 ## 9. 版本基线
 
 - PC：`1.2.173`（`build.gradle.kts` 的 `pcVersion`）
-- Android：`2.2.298`（`android/pad/build.gradle.kts` 的 `versionCode=418`）
+- Android：`2.2.299`（`android/pad/build.gradle.kts` 的 `versionCode=419`）
 - 服务端：`hgtv-update`（8080）、`dual-server`（8081）、`streamsrv`（9110）、`oroplay`（9118）
 - 公网：小请求走樱花 `dl.fabao.xin:44468`；转码大文件走 CF `tc.fabao.xin`；官网/看板 `hgtv.fabao.xin` / `kxg.fabao.xin`（frp-bar 自签已关、cpolar 已删）
 
@@ -676,12 +678,12 @@ flowchart LR
 | L1 | `P-LOGIN` | PC 登录/配对 | 短信 MFA、账号 cookies、匹配码同步。 |
 | L1 | `P-DONATE` | PC 打赏浮层 | 展示打赏码，不接支付 SDK。 |
 | L1 | `A-SHELL` | Android App / 导航 | 初始化、路由栈、侧栏、返回、Pad/TV 适配。 |
-| L1 | `A-HOME` | Android 首页 | 三 tab、230dp hero、TV 横向货架；不做首页继续看。Android 2.2.297：保留上游 cell_name 分组与顺序，Hero 缩小、卡片 176×296dp，卡片显示本次响应的更新文案/推荐理由/榜单名次；末尾“获取更多”显式续拉；保留静态骨架、预发接管、换一批完整去重和回前台刷新。Android 2.2.298：Hero 改由本次列表卡片快照即时生成，切换不拉完整详情，仅后台取一次剧评评分；首包写 FreshAudit 对账哈希与 stale 数。 |
+| L1 | `A-HOME` | Android 首页 | 三 tab、80dp 紧凑焦点信息条、竖向海报速览网格（TV 8 列/Pad 5 列）；不做首页继续看。Android 2.2.298：焦点信息用本次列表卡片快照，首包写 FreshAudit 对账。Android 2.2.299：取消上游仅 3 部的“猜你喜欢”和“继续发现”分组标题，所有本次卡片统一进网格；一屏可看两排 16 部并露出下一排，自适应高度完整圆角，向下接近底部自动补下一批，不再有横向货架和“获取更多”卡。 |
 | L1 | `A-FEED` | Android 刷剧 | 整屏连播、上下换剧；Android 2.2.297 TV 首次进入只选三个分类，播放中返回改为简洁底部面板（继续播放默认焦点/退出刷剧/换分类，更多收屏蔽项），打开面板暂停、退出真正回首页并清空现场/预载；首次分类按返回直接退出。Android 2.2.298：邻剧预载按设备内存自适应，窗口内任务复用/升级接管，退出清空并取消旧任务。 |
-| L1 | `A-DETAIL` | Android 详情页 | 详情、选集、季、剧评、相关推荐、继续看；Android 2.2.297：fresh 详情先显示，账号状态/历史后台补并局部重试；简介默认两行折叠；选集每 50 集分段、快速跳集、±10 集/数字输入；从播放返回恢复实际播放集与焦点。 |
+| L1 | `A-DETAIL` | Android 详情页 | 详情、选集、季、剧评、相关推荐、继续看；fresh 详情先显示，账号状态/历史后台补并局部重试；简介默认两行折叠；选集每 50 集分段；Android 2.2.299 删除“快速跳集”（−10/输入框/+10/跳转）整块，上方选择分段、下方直接显示该段剧集；从播放返回恢复实际播放集与焦点。 |
 | L1 | `A-PLAYER` | Android 播放页 | 起播、队列、预取、无缝切集、看门狗、历史、进度上报；详情走当前活跃新取窗/现拉，失败可重试；控制条聚焦时不自动隐藏，失败重试防连按，TV 媒体键/快进提示补齐。Android 2.2.298：刷剧起播用 takeOrAwait 接管在途预载（6s 总超时，未开始任务直接回退正常取流），低内存电视后续集预取上限 2。 |
 | L1 | `A-CHROME` | Android 播放控制条 | 进度条、播放/暂停、上下集、倍速、清晰度、选集、弹幕设置；更多菜单首焦进入评论项。 |
-| L1 | `A-MISC` | Android 其余页面 | 找剧、排行、新剧、历史、收藏/点赞、追更、预约、我的、设置、演职员；UiMemo 只保留选择/滚动；Android 2.2.297 找剧筛选按钮改为 52dp 高对比主入口（默认收起但显眼、已选徽标、重置按钮放大、遥控器可达），TV 最近搜索/联想，搜索筛选变更立即清旧结果。Android 2.2.298：TV 全站统一 48dp 控件/16sp 主字号与错误重试落焦；登录态收藏每 4 部并发现拉 fresh 详情，首批即显示、部分失败可重试；旧协程回写加代次校验。 |
+| L1 | `A-MISC` | Android 其余页面 | 找剧、排行、新剧、历史、收藏/点赞、追更、预约、我的、设置、演职员；UiMemo 只保留选择/滚动；Android 2.2.298 TV 全站统一 48dp/16sp、错误重试落焦，收藏每 4 部并发现拉 fresh 详情。Android 2.2.299：出品方/演职员页资料+全部作品增加 15 分钟内存缓存（最多 32 个，用户明确授权），同出品方返回立即显示并保留滚动位置，过期/失败重试才重拉。 |
 | L1 | `A-SOCIAL` | Android 评论/弹幕/打赏 | 单集评论、剧评、弹幕窗口/发送、打赏码。Android 2.2.298：TV 评论改焦点组，关闭/重试/回复/收起明确落焦，正文 16sp；回复可遥控展开、失败重试，发送绑定剧集/评论/代次防止旧响应串台。 |
 | L1 | `A-LOGIN` | Android 登录/配对 | 短信 MFA、账号 cookies、匹配码。Android 2.2.298：TV 配对码输入框 52dp，先聚焦确定后再调键盘、返回先收键盘；失败可重试并落焦，退出后旧配对响应丢弃。 |
 | L2 | `D-CATALOG` | 内容目录 | 首页/找剧/排行/新剧/日历的数据编排；Android 2.2.296 起删除业务列表缓存与 FeedCache，展示项必须由本次请求取得；Android 2.2.297 首页解析保留 FeedShelf 分组、更新文案和推荐理由；Android 2.2.298 首页 Hero 用本次列表快照即时摘要，不再为切换拉完整详情，首包写 FreshAudit 对账；新剧翻页必须带 session_id。 |
@@ -739,7 +741,7 @@ flowchart LR
 | L1 | `P-CREATOR` | PC 演职员页 | 演职员资料+作品列表；user_id 取真名，按 tab_type=11/29 双通道搜索兜底并过滤 0 集条目。 |
 | L1 | `A-INIT` | Android 启动/初始化/权限/生命周期 | Store.init 清旧卡片/feed-cache；注入 App 全局态后在 setContent 前预发首页 fresh 请求；LogUploader.start、DeviceResolver.init(Go取流)；公告/flags/更新/历史合并/找剧预热等让路到首页首新鲜包之后；onStart/onStop→AppLifecycle(退后台暂停)；Android13+ 通知权限与 FollowNotifyWorker 12h 保持。 |
 | L1 | `A-TV-FOCUS` | TV 焦点体系 / 遥控器键位 | TvRoot 整屏单点焦点框(TvFocusFrame)；侧栏 NavRail 锁+1dp 焦点跳板+返回语义(压栈出栈/进板块回导航层/顶层再退出)；播放器 tvKeys/feedKeys/媒体键 KEYCODE_MEDIA_*/数字键快进；Pad 不锁、无焦点框、触屏优先。Android 2.2.298：全站 TV 控件统一 48dp/主字号 16sp，列表卡与操作加焦点框；管理/重试等节点替换时做焦点交接，错误态自动聚焦重试。 |
-| L2 | `A-MEMO` | 浏览状态记忆 UiMemo | 面板只保留用户所在位置：刷剧活跃会话(feedTab/cursor/cards/page/feedReturnKeep)、各列表滚动、页签/筛选/搜索词/日期/焦点锚点；不保存首页/榜单/新剧/日历/收藏/点赞/追更/预约/演职员的业务卡片或详情，返回必现拉。 |
+| L2 | `A-MEMO` | 浏览状态记忆 UiMemo | 面板只保留用户所在位置：刷剧活跃会话(feedTab/cursor/cards/page/feedReturnKeep)、各列表滚动、页签/筛选/搜索词/日期/焦点锚点；不保存首页/榜单/新剧/日历/收藏/点赞/追更/预约/演职员的业务卡片或详情，返回必现拉。Android 2.2.299 唯一业务缓存例外：CreatorCache 15 分钟保存出品方资料+作品并由 UiMemo.creatorGrid 恢复滚动；其它列表不适用。 |
 | L2 | `A-PLAY-SESSION` | 播放页状态分层 | UI 状态(PlayerUiState：控制条/浮层/提示/评论/输入) 与 单集会话(PlaybackSession：preparedIndex/tiers/curDef/duration/preparing/failed/attempt/switching) 分层；UI 只订阅状态。 |
 | L2 | `A-PLAY-SOURCE` | 选档 / 预取编排 | ReadyEpisode/buildReady/nextup：选档上限、拉头部+样本表+本地代理、按集号判重、N+1 未就绪即停(禁预排 N+2 防跳集)、dropReady 关代理；详情页预热前 2 集档位让服务端提前转码。 |
 | L3 | `C-HIST` | 历史合并(单源) | shared HistoryRepository：at 最新者胜、positionMs=0 不覆盖真实进度、试看保护(低集数+<60s 不顶高进度)、空 cover/title 不覆盖、同 seriesId 一条、LIMIT1500/SCHEMA3；只合并不存储，服务端 history_store.py 同规则；HistoryShadow PC 侧影子 diff。 |

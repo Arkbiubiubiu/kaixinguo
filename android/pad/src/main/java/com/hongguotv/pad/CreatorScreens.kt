@@ -321,6 +321,43 @@ internal fun ListFocusFrame(
     }
 }
 
+/**
+ * 出品方资料与作品列表缓存。
+ *
+ * 作品不会频繁变化，返回同一出品方时直接展示缓存，避免把几十上百部分页重拉一遍；
+ * 仅缓存加载完整的成功结果，过期或手动重试时重新请求。
+ */
+private object CreatorCache {
+    private const val TTL_MS = 15 * 60 * 1000L
+    private const val MAX_ENTRIES = 32
+
+    data class Entry(
+        val profile: CreatorProfileInfo?,
+        val works: List<SeriesCard>,
+        val savedAt: Long,
+    )
+
+    private val entries = object : LinkedHashMap<String, Entry>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Entry>?): Boolean =
+            size > MAX_ENTRIES
+    }
+
+    @Synchronized
+    fun get(userId: String): Entry? {
+        val entry = entries[userId] ?: return null
+        if (System.currentTimeMillis() - entry.savedAt > TTL_MS) {
+            entries.remove(userId)
+            return null
+        }
+        return entry
+    }
+
+    @Synchronized
+    fun put(userId: String, profile: CreatorProfileInfo?, works: List<SeriesCard>) {
+        entries[userId] = Entry(profile, works.toList(), System.currentTimeMillis())
+    }
+}
+
 @OptIn(ExperimentalCoroutinesApi::class)
 @Composable
 fun CreatorScreen(
@@ -329,24 +366,39 @@ fun CreatorScreen(
     onOpen: (String) -> Unit,
 ) {
     val isTv = Store.appContext.packageName.endsWith("nativeapp")
-    // 每次进入都拉最新资料/作品；UiMemo 只保留上次 userId（决定换人时回顶部）和滚动。
-    var profile by remember(userId) { mutableStateOf<CreatorProfileInfo?>(null) }
-    val works = remember(userId) { mutableStateListOf<SeriesCard>() }
-    var loading by remember(userId) { mutableStateOf(true) }
+    // 同一出品方 15 分钟内复用完整结果；滚动位置仍由 UiMemo.creatorGrid 保留。
+    var reload by remember(userId) { mutableStateOf(0) }
+    val initialCache = remember(userId) { if (reload == 0) CreatorCache.get(userId) else null }
+    var profile by remember(userId) { mutableStateOf(initialCache?.profile) }
+    val works = remember(userId) {
+        mutableStateListOf<SeriesCard>().apply {
+            initialCache?.works?.let(::addAll)
+        }
+    }
+    var loading by remember(userId) { mutableStateOf(initialCache == null) }
     // 接口异常（不是"没有作品"）：要区分开，别把失败显示成空列表
     var loadError by remember(userId) { mutableStateOf(false) }
-    var reload by remember(userId) { mutableStateOf(0) }
 
     LaunchedEffect(userId, reload) {
         val samePerson = UiMemo.creatorId == userId
-        works.clear()
-        profile = null
-        loading = true
-        loadError = false
         if (!samePerson) {
             UiMemo.creatorId = userId
             runCatching { UiMemo.creatorGrid.requestScrollToItem(0) }
         }
+        if (reload == 0) {
+            CreatorCache.get(userId)?.let { cached ->
+                profile = cached.profile
+                works.clear()
+                works.addAll(cached.works)
+                loading = false
+                loadError = false
+                return@LaunchedEffect
+            }
+        }
+        works.clear()
+        profile = null
+        loading = true
+        loadError = false
         val p = runInterruptible(Dispatchers.IO) { runCatching { Api.creatorProfile(userId) }.getOrNull() }
         profile = p
         // 作品列表：按 cursor 翻页拉全（每页 18 部）。
@@ -380,6 +432,9 @@ fun CreatorScreen(
         works.clear()
         works.addAll(w)
         loadError = failed && w.isEmpty()
+        if (!failed && (p != null || w.isNotEmpty())) {
+            CreatorCache.put(userId, p, w)
+        }
         loading = false
     }
 

@@ -33,10 +33,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
@@ -46,7 +44,6 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
@@ -1055,7 +1052,7 @@ private fun MetaChip(
 private const val EPISODE_PAGE_SIZE = 50
 
 /**
- * TV 选集：每页最多 50 集，带分段与快速跳集；不再把 500 集一次性铺进页面。
+ * TV 选集：每页最多 50 集，上方按分段切换，下方直接显示该分段的剧集。
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -1073,14 +1070,8 @@ private fun EpisodeGrid(
         (activeIndex.coerceAtLeast(0) / EPISODE_PAGE_SIZE).coerceIn(0, pageCount - 1)
     }
     var page by remember(total) { mutableStateOf(initialPage) }
-    var jumpText by remember(total) {
-        mutableStateOf(if (total == 0) "" else (initialPage * EPISODE_PAGE_SIZE + 1).coerceAtMost(total).toString())
-    }
-    var jumpFocused by remember { mutableStateOf(false) }
     var anchorFocused by remember(focusEpisode) { mutableStateOf(false) }
     val anchorFocus = remember { FocusRequester() }
-    val keyboardController = LocalSoftwareKeyboardController.current
-    val isTv = Store.appContext.packageName.endsWith("nativeapp")
 
     fun pageOf(episodeOneBased: Int): Int =
         ((episodeOneBased - 1).coerceAtLeast(0) / EPISODE_PAGE_SIZE).coerceIn(0, maxOf(0, pageCount - 1))
@@ -1089,7 +1080,6 @@ private fun EpisodeGrid(
         if (total > 0 && activeIndex >= 0) {
             val target = pageOf(activeIndex + 1)
             page = target
-            jumpText = (activeIndex + 1).coerceIn(1, total).toString()
         }
     }
 
@@ -1114,25 +1104,11 @@ private fun EpisodeGrid(
         onFocusUnavailable()
     }
 
-    LaunchedEffect(jumpFocused) {
-        if (jumpFocused) keyboardController?.show()
-        else if (isTv) keyboardController?.hide()
-    }
-
     fun setPage(next: Int) {
         if (pageCount == 0) return
-        val safe = next.coerceIn(0, pageCount - 1)
-        page = safe
-        jumpText = (safe * EPISODE_PAGE_SIZE + 1).coerceAtMost(total).toString()
+        page = next.coerceIn(0, pageCount - 1)
     }
 
-    fun adjustJump(delta: Int) {
-        if (total == 0) return
-        val base = jumpText.trim().toIntOrNull() ?: (activeIndex + 1)
-        jumpText = (base + delta).coerceIn(1, total).toString()
-    }
-
-    val jumpEpisode = jumpText.trim().toIntOrNull()?.coerceIn(1, total)
     val start = page * EPISODE_PAGE_SIZE
     val endExclusive = minOf(total, start + EPISODE_PAGE_SIZE)
 
@@ -1160,59 +1136,6 @@ private fun EpisodeGrid(
                         onClick = { setPage(p) },
                     )
                 }
-            }
-        }
-
-        if (total > 0) {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text("快速跳集", color = TextMain, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                EpisodeStepButton("−10 集") { adjustJump(-10) }
-                Box(
-                    Modifier
-                        .width(96.dp)
-                        .height(48.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (jumpFocused) PanelHi else Panel)
-                        .border(
-                            1.dp,
-                            if (jumpFocused) Red else Color(0x33FFFFFF),
-                            RoundedCornerShape(8.dp),
-                        )
-                        .padding(horizontal = 12.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    BasicTextField(
-                        value = jumpText,
-                        onValueChange = { raw ->
-                            val digits = raw.filter(Char::isDigit).take(4)
-                            jumpText = digits
-                        },
-                        modifier = Modifier.fillMaxWidth().onFocusChanged { jumpFocused = it.isFocused },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        textStyle = TextStyle(
-                            color = TextMain,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold,
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                        ),
-                        cursorBrush = SolidColor(Red),
-                        decorationBox = { inner ->
-                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { inner() }
-                        },
-                    )
-                }
-                Text("集", color = TextDim, fontSize = 16.sp)
-                EpisodeStepButton("+10 集") { adjustJump(10) }
-                EpisodeChoiceChip(
-                    text = if (jumpEpisode != null) "跳到第 $jumpEpisode 集" else "输入集数",
-                    selected = jumpEpisode != null,
-                    enabled = jumpEpisode != null,
-                    onClick = { jumpEpisode?.let { onPick(it - 1) } },
-                )
             }
         }
 
@@ -1305,21 +1228,6 @@ private fun EpisodeChoiceChip(
             fontSize = 16.sp,
             fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
         )
-    }
-}
-
-@Composable
-private fun EpisodeStepButton(text: String, onClick: () -> Unit) {
-    Box(
-        Modifier
-            .height(48.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(PanelHi)
-            .clickable { onClick() }
-            .padding(horizontal = 14.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(text, color = TextMain, fontSize = 16.sp, fontWeight = FontWeight.Medium)
     }
 }
 
