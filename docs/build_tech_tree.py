@@ -23,7 +23,7 @@ N = [
     # L1 PC
     dict(id="P-SHELL", layer="L1", name="PC 应用壳 / 路由", summary="窗口、侧栏、页面切换、返回栈、打赏浮层。所有 PC 页面从这里进入。**侧栏仅在页面态(route==null)显示；进入播放页(Route.Player)隐藏侧栏=独立全屏**。PC 1.2.173：根组合里的启动预检只读持久化配置，不订阅 Compose State，避免切换画面增强时根组合重跑并再次执行单实例锁检查导致退出。", files=["Main.kt: AppShell", "Main.kt: RouteHolder", "Main.kt: Route"]),
     dict(id="P-HOME", layer="L1", name="PC 首页", summary="推荐/漫剧/真人剧三 tab、hero、卡片流、换一批、继续看；tab/列表/hero/滚动存 UiMemo，详情返回保留现场。", files=["HomeScreens.kt: HomePage"]),
-    dict(id="P-FIND", layer="L1", name="PC 找剧 / 搜索", summary="搜索、联想、筛选、结果列表；条件/结果/分页/滚动存 FindMemo+UiMemo，详情返回不丢。", files=["FindScreen.kt: FindPage"]),
+    dict(id="P-FIND", layer="L1", name="PC 找剧 / 搜索", summary="搜索、筛选与结果列表；只恢复搜索词/筛选/滚动，进入或返回按当前条件现拉。请求开始立即清旧结果并显示关键词加载态、禁用搜索按钮；核心结果先出，热度后台回填；严格区分无结果与请求失败，旧请求与旧热度不能覆盖新搜索。", files=["FindScreen.kt: FindPage", "Api.findList/searchPage"]),
     dict(id="P-RANK", layer="L1", name="PC 排行榜", summary="榜单分类、筛选、月榜、演员榜；大类/子榜/筛选/列表/分页/滚动全部记忆，详情返回保留。", files=["RankScreen.kt: RankPage"]),
     dict(id="P-NEW", layer="L1", name="PC 新剧 / 日历", summary="新剧列表、上线日历；视图/分类/日期/分页/滚动存 PageMemo，从详情返回保留现场。", files=["NewScreen.kt: NewPage"]),
     dict(id="P-HISTORY", layer="L1", name="PC 历史页", summary="本地/云端历史、筛选、管理、继续播。", files=["LibraryScreens.kt: HistoryPage"]),
@@ -46,7 +46,7 @@ N = [
     dict(id="A-LOGIN", layer="L1", name="Android 登录/配对", summary="短信 MFA、账号 cookies、匹配码。Android 2.2.298：TV 配对码输入框 52dp，先聚焦确定后再调键盘、返回先收键盘；失败可重试并落焦，退出后旧配对响应丢弃。", files=["Login.kt", "LoginScreen.kt: 账号区"]),
 
     # L2 domains
-    dict(id="D-CATALOG", layer="L2", name="内容目录", summary="首页/找剧/排行/新剧/日历的数据编排；Android 2.2.296 起删除业务列表缓存与 FeedCache，展示项必须由本次请求取得；Android 2.2.297 首页解析保留 FeedShelf 分组、更新文案和推荐理由；Android 2.2.298 首页 Hero 用本次列表快照即时摘要，不再为切换拉完整详情，首包写 FreshAudit 对账；新剧翻页必须带 session_id。", files=["HomeFeed.kt", "FindScreens.kt", "RankScreens.kt", "NewScreens.kt", "Api.landpage/tab/search/rank/new"]),
+    dict(id="D-CATALOG", layer="L2", name="内容目录", summary="首页/找剧/排行/新剧/日历的数据编排；Android 2.2.296 起删除业务列表缓存与 FeedCache，展示项必须由本次请求取得；Android 2.2.297 首页解析保留 FeedShelf 分组、更新文案和推荐理由；Android 2.2.298 首页 Hero 用本次列表快照即时摘要，不再为切换拉完整详情，首包写 FreshAudit 对账；新剧翻页必须带 session_id。PC 找剧只恢复筛选/搜索词/滚动，结果现拉；搜索核心结果先出、热度后台回填并校验请求代次。", files=["HomeFeed.kt", "FindScreens.kt", "RankScreens.kt", "NewScreens.kt", "Api.landpage/tab/search/rank/new"]),
     dict(id="D-DETAIL", layer="L2", name="详情/选集/季", summary="详情、集数映射、季切换、相关推荐、剧评；Android 展示每次都通过 fetchSeriesDetailFresh/活跃短窗现拉，相关推荐、季清单、剧评不做小时级缓存。", files=["DetailScreen.kt 两端", "Api.fetchSeriesDetailFresh/seasons/reviews/related"]),
     dict(id="D-PLAY", layer="L2", name="播放编排", summary="选档、取流、预取、队列、无缝切集、看门狗、清晰度/倍速；**全 VVC 集先等转码 job 再选档**；**下一集未就绪不得预排后一集，防止播完跳过 N+1**。Android 2.2.298：FeedPreload 按内存预算复用/接管任务，6s takeOrAwait 超时回退并关闭 RemoteVideo。", files=["PlayerScreen.kt / Player.kt", "PlaybackSession.kt", "PlaybackSourcePlanner.kt", "PlaybackGuard.kt", "PlayerUiState.kt", "PlaybackPrefetch.kt", "FeedPreload.kt"]),
     dict(id="D-HISTORY", layer="L2", name="历史 / 续播", summary="记录真实播放、续播秒数、跨端合并、历史页。合并策略已收口到 HistoryRepository（PC/Android 共用）。2026-12-18：换账号清本机旧历史（clearAccount + uid 变时 clearHistory + 清 histVerCache），防两账号历史混在一起。2026-12-19：clearHistory 还要清 progress_<seriesId>/pos_<vid>/lastPos（否则详情页 Store.progress 回落旧值显示「继续看第N集」）；Store.init 自愈清孤儿 progress_。Android 2.2.296：换账号总清 UiMemo/DetailCache/FreshHomeBootstrap 待接管任务，并删除旧书架卡片缓存与 feed-cache 文件。", files=["HistoryStore.kt / PcHistoryStore.kt", "HistoryRepository.kt", "Api.historySync/reportProgress"]),
@@ -57,7 +57,7 @@ N = [
     dict(id="D-LOG", layer="L2", name="客户端日志", summary="本地日志、脱敏、上传到 /api/clientlog。Android 2.2.298：FreshAudit 用 SHA-256 短哈希记录本次响应 ID/显示 ID、stale 数量与 age。", files=["ClientLog.kt", "LogUploader.kt", "FreshDisplayAudit.kt"]),
 
     # L3 core
-    dict(id="C-API", layer="L3", name="API / 签名 / 网络", summary="所有上游内容接口、服务器代取、取流、历史、书架、评论、弹幕。Android 2.2.296：共享 OkHttp 连接池与可中断调用；列表强制 refresh，只接受 cached=false 且 age=0；age 不满足改直连；剥离 relay 可能被旧热度污染的 rec_text，保留 rec_text_item；删除业务列表/相关/季/菜单/找剧筛选缓存。Android 2.2.298：cloudShelfIds 去重并保持收藏时间倒序；episodeCommentsStrict/commentRepliesStrict 区分接口失败与空结果。PC 副本本次未改（用户仅授权 Android TV 第一批）。", files=["android/core/src/main/kotlin/com/hongguotv/pad/Api.kt", "src/main/kotlin/com/hongguotv/pad/Api.kt"]),
+    dict(id="C-API", layer="L3", name="API / 签名 / 网络", summary="所有上游内容接口、服务器代取、取流、历史、书架、评论、弹幕。Android 2.2.296：共享 OkHttp 连接池与可中断调用；列表强制 refresh，只接受 cached=false 且 age=0；age 不满足改直连；剥离 relay 可能被旧热度污染的 rec_text，保留 rec_text_item；删除业务列表/相关/季/菜单/找剧筛选缓存。Android 2.2.298：cloudShelfIds 去重并保持收藏时间倒序；episodeCommentsStrict/commentRepliesStrict 区分接口失败与空结果。PC 找剧/搜索增加严格失败模式，并可先返回核心结果、在页面后台补热度。", files=["android/core/src/main/kotlin/com/hongguotv/pad/Api.kt", "src/main/kotlin/com/hongguotv/pad/Api.kt"]),
     dict(id="C-SIGN", layer="L3", name="本机签名", summary="生成上游要求的签名头/设备头（Argus/Gorgon/Helios/AesV3）。", files=["LocalSign.kt", "sign/Argus.kt", "sign/Gorgon.kt", "sign/Helios.kt"]),
     dict(id="C-MODEL", layer="L3", name="模型 / 小缓存", summary="SeriesCard/SeriesDetail/Episode/PlayTier/FeedShelf；Android 2.2.297 增加本次响应 reasonText/updateText 与首页分组；详情 LRU 仅作活跃短窗/播放中转，不再作为旧详情首屏。", files=["Models.kt", "DetailCache.kt", "RankMetaFallback.kt"]),
     dict(id="C-MEDIA", layer="L3", name="CENC 解密", summary="解析 MP4 样本表、派生内容密钥、AES-CTR 解密。PC/Android 逐字一致。", files=["MediaCrypto.kt"]),
@@ -710,7 +710,7 @@ aside{width:310px;flex:0 0 auto;border-right:1px solid var(--line);display:flex;
   <div class="brand"><b>开心果 · 架构世界树</b><span>改前查上下游 · 改后同步这棵树</span></div>
   <input id="q" placeholder="搜索节点 / ID / 文件…  （按 / 聚焦）">
   <div class="tabs"><button id="tabExplore" class="on">探索</button><button id="tabBoard">全景</button><button id="tabReview">评审</button><button id="tabRefactor">合并/拆分</button><button id="tabPlan">修复顺序</button></div>
-  <div class="meta"><span><b id="nCount">0</b> 节点</span><span><b id="eCount">0</b> 条边</span><span><b>PC 1.2.173</b> / <b>Android 2.2.300</b></span></div>
+  <div class="meta"><span><b id="nCount">0</b> 节点</span><span><b id="eCount">0</b> 条边</span><span><b>PC 1.2.175</b> / <b>Android 2.2.300</b></span></div>
 </header>
 <main>
   <aside>

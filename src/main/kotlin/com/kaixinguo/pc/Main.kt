@@ -134,12 +134,10 @@ internal object PageMemo {
     var homeTab = -1
     var homeRefresh = -1
 
-    // 找剧：筛选条件 + 已加载结果一起存。只存滚动位置的话，用户从详情返回会
-    // 看到「筛选被清空、列表回到第一页，但页面停在原来那段」的错位内容。
+    // 找剧：只存筛选方式和滚动位置，结果每次进入/返回都按当前条件重新拉取。
     var findSelected: Map<String, String> = emptyMap()
     /** 是否已套用过默认体裁（漫剧） */
     var findDefaulted: Boolean = false
-    var findPage: FeedPage? = null
     var findRows: List<FilterRow> = emptyList()
 
     val homeWall = androidx.compose.foundation.ScrollState(0)

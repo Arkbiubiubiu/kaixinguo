@@ -3,7 +3,7 @@
 > **维护铁律**：每次改动软件（任何模块 / 参数 / 流程）都必须同步更新本树对应节点，并重跑 `docs/build_tech_tree.py` + `tools/check_tree.py` 并 scp `tech-tree.html` 到 `/srv/hgtv-update/`，保证这棵树永远等于最新、最准。**三处同步铁律：每一次更新/动作/修改/优化/发版后，本机工作区 ↔ GitHub（commit+push，HEAD==origin/main）↔ 服务器 /srv/hgtv-update（scp 后回读 sha256）必须是同一份。**
 
 > 基线：2026-12-19
-> PC 1.2.173 · Android 2.2.300（Pad/TV 同一套源码）· 服务端 8080(static/admin)/8082(api)/8081(dual)/9110/9118
+> PC 1.2.175 · Android 2.2.300（Pad/TV 同一套源码）· 服务端 8080(static/admin)/8082(api)/8081(dual)/9110/9118
 >
 > HTML 由 `docs/build_tech_tree.py` 生成；改完节点/边后运行它重新生成 `tech-tree.html`。
 > 修复顺序见 `docs/REMEDIATION_PLAN.md`，线上在运行看板「架构世界树 → 修复顺序」。
@@ -86,7 +86,7 @@
 |---|---|---|---|---|---|
 | `P-SHELL` | 应用壳/侧栏/路由 | `Main.kt` 的 `AppShell`、`RouteHolder`、`Route` | 窗口、侧栏、页面切换、返回栈、打赏浮层；1.2.173 起启动预检不在根组合订阅画面增强 State，避免切换开关重跑单实例锁而退出 | `S-PC` | `P-HOME`…`P-LOGIN` |
 | `P-HOME` | 首页 | `HomeScreens.kt` 的 `HomePage` | 推荐/漫剧/真人剧三 tab、hero、卡片流、换一批；tab/列表/hero/滚动存 `PageMemo` | `P-SHELL` | `D-CATALOG`, `D-DETAIL`, `D-PLAY` |
-| `P-FIND` | 找剧/搜索 | `FindScreen.kt` 的 `FindPage` | 搜索、联想、筛选、结果；条件/结果/分页/滚动存 `PageMemo` | `P-SHELL` | `D-CATALOG` |
+| `P-FIND` | 找剧/搜索 | `FindScreen.kt` 的 `FindPage`、`Api.findList/searchPage` | 搜索、筛选与结果；只恢复搜索词/筛选/滚动，进入或返回按当前条件现拉；请求开始立即清旧结果并显示关键词加载态、禁用按钮，核心结果先出、热度后台补，严格区分无结果与失败 | `P-SHELL` | `D-CATALOG` |
 | `P-RANK` | 排行榜 | `RankScreen.kt` 的 `RankPage` | 榜单分类、筛选、月榜、演员榜；大类/子榜/筛选/列表/分页/滚动全部记忆 | `P-SHELL` | `D-CATALOG` |
 | `P-NEW` | 新剧/日历 | `NewScreen.kt` 的 `NewPage` | 新剧列表、上线日历；视图/分类/日期/滚动存 `PageMemo`，从详情返回保留现场 | `P-SHELL` | `D-CATALOG` |
 | `P-HISTORY` | 历史页 | `LibraryScreens.kt` 的 `HistoryPage` | 本地/云端历史、筛选、管理、继续播 | `P-SHELL` | `D-HISTORY`, `D-ACCOUNT` |
@@ -115,7 +115,7 @@
 
 | ID | 节点 | 关键文件 | 职责 | 上游 | 下游 |
 |---|---|---|---|---|---|
-| `D-CATALOG` | 内容目录 | `Api.landpage/tab/search/rank/new/calendar/heat`；`HomeFeed.kt`；`RankScreens.kt`；`NewScreens.kt` | 首页/找剧/排行/新剧/日历的数据编排；删除业务列表缓存与 FeedCache，只显示本次请求数据；2.2.297 首页解析保留 FeedShelf 分组、更新文案和推荐理由；2.2.298 首页 Hero 用本次列表快照即时摘要，不再为切换拉完整详情，首包写 FreshAudit 对账 | `P-HOME`…`P-NEW`, `A-HOME`, `A-MISC` | `C-API`, `C-MODEL` |
+| `D-CATALOG` | 内容目录 | `Api.landpage/tab/search/rank/new/calendar/heat`；`HomeFeed.kt`；`RankScreens.kt`；`NewScreens.kt` | 首页/找剧/排行/新剧/日历的数据编排；删除业务列表缓存与 FeedCache，只显示本次请求数据；2.2.297 首页解析保留 FeedShelf 分组、更新文案和推荐理由；2.2.298 首页 Hero 用本次列表快照即时摘要，不再为切换拉完整详情，首包写 FreshAudit 对账；PC 找剧现拉并只恢复筛选/搜索词/滚动，核心结果先出、热度后台补 | `P-HOME`…`P-NEW`, `A-HOME`, `A-MISC` | `C-API`, `C-MODEL` |
 | `D-DETAIL` | 详情/选集/季 | `DetailScreen.kt` 两端；`Api.fetchSeriesDetailFresh/seasons/reviews/related` | 详情、集数映射、季切换、相关推荐、剧评；Android 展示路径不做小时级缓存 | `P-DETAIL`, `A-DETAIL` | `C-API`, `C-MODEL`, `D-HISTORY` |
 | `D-PLAY` | 播放编排 | `PlayerScreen.kt`, `Player.kt`, `PlaybackSession.kt`, `PlaybackSourcePlanner.kt`, `PlaybackGuard.kt`, `PlayerUiState.kt`, `PlaybackPrefetch.kt`, `FeedPreload.kt` | 选档、取流、预取、队列、无缝切集、看门狗、清晰度/倍速；状态/选源/看门狗/UI 状态已分层；2.2.298 FeedPreload 按内存预算复用/接管任务，6s takeOrAwait 超时回退并关闭 RemoteVideo | `P-PLAYER`, `P-FEED`, `A-PLAYER`, `A-FEED` | `C-API`, `C-PROXY`, `C-MEDIA`, `X-PC-ENGINE`, `X-AN-EXO`, `D-HISTORY` |
 | `D-HISTORY` | 历史/续播 | `HistoryStore.kt`, `PcHistoryStore.kt`, `HistoryRepository.kt`, `Api.historySync/reportProgress` | 记录真实播放、续播秒数、跨端合并、历史页；合并策略收口在共享 `HistoryRepository`（LIMIT=1500 + 试看保护：低集数短播放<60s 不顶掉高进度，服务端 history_store.py 同规则）；⚠️安卓写历史/报官方必须读 `curIndex/curEpisodes`（remember(startIndex) 换集会重建状态对象，LaunchedEffect(player) 循环攥着旧值——2.2.190 连播历史卡旧集数事故根因） | `P-PLAYER`, `A-PLAYER`, `P-HISTORY`, `A-MISC` | `X-PC-STORE`, `X-AN-STORE`, `C-API`, `V-HIST` |
@@ -129,7 +129,7 @@
 
 | ID | 节点 | 关键文件 | 职责 | 上游 | 下游 |
 |---|---|---|---|---|---|
-| `C-API` | API/签名/网络 | `android/core/.../Api.kt` **和** `src/main/kotlin/com/hongguotv/pad/Api.kt` | 所有上游内容接口、服务器代取、取流、历史、书架、评论、弹幕；Android 2.2.296 共享 OkHttp、可中断调用、refresh/cached/age 硬门槛、剥离旧热度 rec_text；2.2.298 cloudShelfIds 去重并保持收藏时间倒序，episodeCommentsStrict/commentRepliesStrict 区分接口失败与空结果；PC 副本本次未改（用户仅授权 Android TV 第一批） | 所有 `D-*` | `C-SIGN`, `V-SERVE`, `V-PLAYINFO`, `U-CONTENT` |
+| `C-API` | API/签名/网络 | `android/core/.../Api.kt` **和** `src/main/kotlin/com/hongguotv/pad/Api.kt` | 所有上游内容接口、服务器代取、取流、历史、书架、评论、弹幕；Android 2.2.296 共享 OkHttp、可中断调用、refresh/cached/age 硬门槛、剥离旧热度 rec_text；2.2.298 cloudShelfIds 去重并保持收藏时间倒序，episodeCommentsStrict/commentRepliesStrict 区分接口失败与空结果；PC 找剧/搜索增加严格失败模式，并可先返回核心结果、在页面后台补热度 | 所有 `D-*` | `C-SIGN`, `V-SERVE`, `V-PLAYINFO`, `U-CONTENT` |
 | `C-SIGN` | 本机签名 | `LocalSign.kt`, `sign/Argus.kt`, `Gorgon.kt`, `Helios.kt`, `Medusa.kt`, `AesV3.kt`, `Signer.kt` | 生成上游要求的签名头/设备头 | `C-API` | `U-PASSPORT`/上游接口 |
 | `C-MODEL` | 模型/小缓存 | `Models.kt`, `DetailCache.kt`, `RankMetaFallback.kt` | `SeriesCard`/`SeriesDetail`/`Episode`/`PlayTier`/`FeedShelf`；2.2.297 增加本次响应 reasonText/updateText 与首页分组；详情 LRU 仅作活跃短窗/播放中转 | 所有 UI/领域 | `C-API` |
 | `C-MEDIA` | CENC 解密 | `MediaCrypto.kt`（两端逐字一致） | 解析 MP4 样本表、派生内容密钥、AES-CTR 解密 | `C-PROXY`, `R-TRANSCODE` 的 Java 副本 | 上游加密 MP4 |
@@ -340,7 +340,7 @@ flowchart LR
 | 缓存/TTL | `V-RELAY`/`V-PLAYINFO`/`R-STREAM`/`V-HEAT`；`C-API.tierCache`；`DetailCache` 仅作活跃短窗/播放中转；`X-*-STORE` 清理 | Android 业务列表只接受本次 `refresh=true` 且 `cached=false, age=0`；改 schema 必须换缓存 key/版本 |
 | 更新/发版 | `X-BUILD` → 构建产物 → `V-STATIC` 清单 → `D-UPDATE` → `S-WEB` | 版本号；sha256；ABI；签名；私有参数；下载 302 |
 | **跨端行为修复**（页面/播放/历史/更新语义） | 对应 `P-*`/`A-*` + **双端 `X-BUILD` 版本号** + `V-STATIC` 清单 + `D-UPDATE` | **双端都要有新版本产物并发布/装机**；跑 `tools/check_versions.py`；只编译不算完成；单端修复要说明原因 |
-| **列表页 → 详情 → 返回** | 对应 `A-*` + `UiMemo`、PC `P-*` + `PageMemo` + `D-CATALOG` | Android 只恢复 tab/筛选/搜索/滚动/焦点锚点，业务列表与详情必须本次重拉；禁止旧卡片/旧详情首显。PC 目前仍按旧 PageMemo 口径，跨端同步需另行发布 |
+| **列表页 → 详情 → 返回** | 对应 `A-*` + `UiMemo`、PC `P-*` + `PageMemo` + `D-CATALOG` | Android 只恢复 tab/筛选/搜索/滚动/焦点锚点，业务列表与详情必须本次重拉；禁止旧卡片/旧详情首显。PC 找剧页现拉并只恢复筛选/滚动；其余 PC 列表仍按旧 PageMemo 口径，跨端同步需另行发布 |
 | 服务地址/端口/证书 | `X-BUILD` 私有参数 → `C-STATE.playBases/historyBase` → `V-DUAL`/`V-SERVE` → `I-TUNNEL` → `V-STATIC` | 局域网/公网；证书；`/get` 302；旧客户端 |
 | 服务端状态/清理 | `V-HIST`/`V-HEAT`/`V-STATIC`/`V-ADMIN` → `I-STATE` | 备份；锁；墓碑；重启；磁盘 |
 | 日志/看板 | `D-LOG` → `V-SERVE /api/clientlog` → `I-STATE` → `V-ADMIN` | 脱敏；上传；设备识别；统计口径 |
@@ -648,7 +648,7 @@ flowchart LR
 
 ## 9. 版本基线
 
-- PC：`1.2.173`（`build.gradle.kts` 的 `pcVersion`）
+- PC：`1.2.175`（`build.gradle.kts` 的 `pcVersion`）
 - Android：`2.2.300`（`android/pad/build.gradle.kts` 的 `versionCode=420`）
 - 服务端：`hgtv-update`（8080）、`dual-server`（8081）、`streamsrv`（9110）、`oroplay`（9118）
 - 公网：小请求走樱花 `dl.fabao.xin:44468`；转码大文件走 CF `tc.fabao.xin`；官网/看板 `hgtv.fabao.xin` / `kxg.fabao.xin`（frp-bar 自签已关、cpolar 已删）
@@ -667,7 +667,7 @@ flowchart LR
 | L0 | `S-ADMIN` | 管理看板 | 设备数、版本、接入端口、请求量、VVC 使用；顶部「架构世界树」页签。 |
 | L1 | `P-SHELL` | PC 应用壳 / 路由 | 窗口、侧栏、页面切换、返回栈、打赏浮层。所有 PC 页面从这里进入。**侧栏仅在页面态(route==null)显示；进入播放页(Route.Player)隐藏侧栏=独立全屏**。PC 1.2.173：根组合里的启动预检只读持久化配置，不订阅 Compose State，避免切换画面增强时根组合重跑并再次执行单实例锁检查导致退出。 |
 | L1 | `P-HOME` | PC 首页 | 推荐/漫剧/真人剧三 tab、hero、卡片流、换一批、继续看；tab/列表/hero/滚动存 UiMemo，详情返回保留现场。 |
-| L1 | `P-FIND` | PC 找剧 / 搜索 | 搜索、联想、筛选、结果列表；条件/结果/分页/滚动存 FindMemo+UiMemo，详情返回不丢。 |
+| L1 | `P-FIND` | PC 找剧 / 搜索 | 搜索、筛选与结果列表；只恢复搜索词/筛选/滚动，进入或返回按当前条件现拉。请求开始立即清旧结果并显示关键词加载态、禁用搜索按钮；核心结果先出，热度后台回填；严格区分无结果与请求失败，旧请求与旧热度不能覆盖新搜索。 |
 | L1 | `P-RANK` | PC 排行榜 | 榜单分类、筛选、月榜、演员榜；大类/子榜/筛选/列表/分页/滚动全部记忆，详情返回保留。 |
 | L1 | `P-NEW` | PC 新剧 / 日历 | 新剧列表、上线日历；视图/分类/日期/分页/滚动存 PageMemo，从详情返回保留现场。 |
 | L1 | `P-HISTORY` | PC 历史页 | 本地/云端历史、筛选、管理、继续播。 |
@@ -686,7 +686,7 @@ flowchart LR
 | L1 | `A-MISC` | Android 其余页面 | 找剧、排行、新剧、历史、收藏/点赞、追更、预约、我的、设置、演职员；UiMemo 只保留选择/滚动；Android 2.2.298 TV 全站统一 48dp/16sp、错误重试落焦，收藏每 4 部并发现拉 fresh 详情。Android 2.2.299：出品方/演职员页资料+全部作品增加 15 分钟内存缓存（最多 32 个，用户明确授权），同出品方返回立即显示并保留滚动位置，过期/失败重试才重拉。 |
 | L1 | `A-SOCIAL` | Android 评论/弹幕/打赏 | 单集评论、剧评、弹幕窗口/发送、打赏码。Android 2.2.298：TV 评论改焦点组，关闭/重试/回复/收起明确落焦，正文 16sp；回复可遥控展开、失败重试，发送绑定剧集/评论/代次防止旧响应串台。 |
 | L1 | `A-LOGIN` | Android 登录/配对 | 短信 MFA、账号 cookies、匹配码。Android 2.2.298：TV 配对码输入框 52dp，先聚焦确定后再调键盘、返回先收键盘；失败可重试并落焦，退出后旧配对响应丢弃。 |
-| L2 | `D-CATALOG` | 内容目录 | 首页/找剧/排行/新剧/日历的数据编排；Android 2.2.296 起删除业务列表缓存与 FeedCache，展示项必须由本次请求取得；Android 2.2.297 首页解析保留 FeedShelf 分组、更新文案和推荐理由；Android 2.2.298 首页 Hero 用本次列表快照即时摘要，不再为切换拉完整详情，首包写 FreshAudit 对账；新剧翻页必须带 session_id。 |
+| L2 | `D-CATALOG` | 内容目录 | 首页/找剧/排行/新剧/日历的数据编排；Android 2.2.296 起删除业务列表缓存与 FeedCache，展示项必须由本次请求取得；Android 2.2.297 首页解析保留 FeedShelf 分组、更新文案和推荐理由；Android 2.2.298 首页 Hero 用本次列表快照即时摘要，不再为切换拉完整详情，首包写 FreshAudit 对账；新剧翻页必须带 session_id。PC 找剧只恢复筛选/搜索词/滚动，结果现拉；搜索核心结果先出、热度后台回填并校验请求代次。 |
 | L2 | `D-DETAIL` | 详情/选集/季 | 详情、集数映射、季切换、相关推荐、剧评；Android 展示每次都通过 fetchSeriesDetailFresh/活跃短窗现拉，相关推荐、季清单、剧评不做小时级缓存。 |
 | L2 | `D-PLAY` | 播放编排 | 选档、取流、预取、队列、无缝切集、看门狗、清晰度/倍速；**全 VVC 集先等转码 job 再选档**；**下一集未就绪不得预排后一集，防止播完跳过 N+1**。Android 2.2.298：FeedPreload 按内存预算复用/接管任务，6s takeOrAwait 超时回退并关闭 RemoteVideo。 |
 | L2 | `D-HISTORY` | 历史 / 续播 | 记录真实播放、续播秒数、跨端合并、历史页。合并策略已收口到 HistoryRepository（PC/Android 共用）。2026-12-18：换账号清本机旧历史（clearAccount + uid 变时 clearHistory + 清 histVerCache），防两账号历史混在一起。2026-12-19：clearHistory 还要清 progress_<seriesId>/pos_<vid>/lastPos（否则详情页 Store.progress 回落旧值显示「继续看第N集」）；Store.init 自愈清孤儿 progress_。Android 2.2.296：换账号总清 UiMemo/DetailCache/FreshHomeBootstrap 待接管任务，并删除旧书架卡片缓存与 feed-cache 文件。 |
@@ -695,7 +695,7 @@ flowchart LR
 | L2 | `D-SETTINGS` | 设置 / 缓存 | 播放设置、服务配置、缓存清理、关于/更新入口。 |
 | L2 | `D-UPDATE` | 更新 | 检查清单、下载、sha256、安装/重启。 |
 | L2 | `D-LOG` | 客户端日志 | 本地日志、脱敏、上传到 /api/clientlog。Android 2.2.298：FreshAudit 用 SHA-256 短哈希记录本次响应 ID/显示 ID、stale 数量与 age。 |
-| L3 | `C-API` | API / 签名 / 网络 | 所有上游内容接口、服务器代取、取流、历史、书架、评论、弹幕。Android 2.2.296：共享 OkHttp 连接池与可中断调用；列表强制 refresh，只接受 cached=false 且 age=0；age 不满足改直连；剥离 relay 可能被旧热度污染的 rec_text，保留 rec_text_item；删除业务列表/相关/季/菜单/找剧筛选缓存。Android 2.2.298：cloudShelfIds 去重并保持收藏时间倒序；episodeCommentsStrict/commentRepliesStrict 区分接口失败与空结果。PC 副本本次未改（用户仅授权 Android TV 第一批）。 |
+| L3 | `C-API` | API / 签名 / 网络 | 所有上游内容接口、服务器代取、取流、历史、书架、评论、弹幕。Android 2.2.296：共享 OkHttp 连接池与可中断调用；列表强制 refresh，只接受 cached=false 且 age=0；age 不满足改直连；剥离 relay 可能被旧热度污染的 rec_text，保留 rec_text_item；删除业务列表/相关/季/菜单/找剧筛选缓存。Android 2.2.298：cloudShelfIds 去重并保持收藏时间倒序；episodeCommentsStrict/commentRepliesStrict 区分接口失败与空结果。PC 找剧/搜索增加严格失败模式，并可先返回核心结果、在页面后台补热度。 |
 | L3 | `C-SIGN` | 本机签名 | 生成上游要求的签名头/设备头（Argus/Gorgon/Helios/AesV3）。 |
 | L3 | `C-MODEL` | 模型 / 小缓存 | SeriesCard/SeriesDetail/Episode/PlayTier/FeedShelf；Android 2.2.297 增加本次响应 reasonText/updateText 与首页分组；详情 LRU 仅作活跃短窗/播放中转，不再作为旧详情首屏。 |
 | L3 | `C-MEDIA` | CENC 解密 | 解析 MP4 样本表、派生内容密钥、AES-CTR 解密。PC/Android 逐字一致。 |

@@ -1560,7 +1560,12 @@ object Api {
     }
 
     /** 找剧列表：按筛选条件拉一页。 */
-    fun findList(selected: Map<String, String>, offset: Int, sessionId: String): FeedPage {
+    fun findList(
+        selected: Map<String, String>,
+        offset: Int,
+        sessionId: String,
+        failOnError: Boolean = false,
+    ): FeedPage {
         var session = sessionId
         val body = JSONObject()
             .put("client_req_type", 3)
@@ -1580,7 +1585,8 @@ object Api {
         selected["creation_status"]?.takeIf { it.isNotEmpty() }?.let {
             body.put("creation_status", it)
         }
-        val data = landpage(body)?.optJSONObject("data") ?: return FeedPage()
+        val data = landpage(body)?.optJSONObject("data")
+            ?: if (failOnError) throw IOException("找剧请求失败") else return FeedPage()
         val cards = LinkedHashMap<String, SeriesCard>()
         collectCards(data as Any, cards)
         data.optString("session_id").takeIf { it.isNotEmpty() }?.let { session = it }
@@ -1631,7 +1637,14 @@ object Api {
      * 翻页时必须把上一页的 search_id 作为 `passback`+`search_id` 传回去，
      * 否则服务端给的是另一份结果集（表现为第二页重复第一页）。
      */
-    fun searchPage(query: String, offset: Int = 0, searchId: String = "", tabType: String = "11"): FeedPage {
+    fun searchPage(
+        query: String,
+        offset: Int = 0,
+        searchId: String = "",
+        tabType: String = "11",
+        includeHeat: Boolean = true,
+        failOnError: Boolean = false,
+    ): FeedPage {
         val arr = JSONArray()
             .put(JSONArray().put("query").put(query))
             .put(JSONArray().put("tab_type").put(tabType))
@@ -1645,8 +1658,9 @@ object Api {
         }
         val reqId = "${System.currentTimeMillis()}-${(100000..999999).random()}"
         val text = signedGet("/reading/bookapi/search/tab/v", arr, mapOf("x-reading-request" to reqId))
-            ?: return FeedPage()
-        val root = runCatching { JSONObject(text) }.getOrNull() ?: return FeedPage()
+            ?: if (failOnError) throw IOException("搜索请求失败") else return FeedPage()
+        val root = runCatching { JSONObject(text) }.getOrNull()
+            ?: if (failOnError) throw IOException("搜索结果格式异常") else return FeedPage()
         val cards = LinkedHashMap<String, SeriesCard>()
 
         val tabs = root.optJSONArray("search_tabs")
@@ -1660,6 +1674,7 @@ object Api {
         if (tab == null) {
             // 兜底：结构对不上时退回递归收集（老接口形态）
             collectSearchNodes(root, cards)
+            if (failOnError && cards.isEmpty()) throw IOException("搜索结果格式异常")
             return FeedPage(cards = cards.values.toList(), nextOffset = cards.size, hasMore = false)
         }
 
@@ -1674,7 +1689,7 @@ object Api {
             }
         }
         return FeedPage(
-            cards = fillHeat(cards.values.toList()),
+            cards = if (includeHeat) fillHeat(cards.values.toList()) else cards.values.toList(),
             sessionId = tab.optString("search_id"),
             nextOffset = tab.optInt("next_offset", offset + cards.size),
             hasMore = tab.optBoolean("has_more", false),
