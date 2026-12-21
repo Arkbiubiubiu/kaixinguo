@@ -599,6 +599,7 @@ fun PlayerScreen(
         keyboardPaused = false
         engineReadyAt = System.currentTimeMillis()
         playedThisEpisode = 0L
+        val startedFromResumeMs = java.util.concurrent.atomic.AtomicLong(0L)
         withContext(Dispatchers.IO) {
             val _pt0 = System.currentTimeMillis()
             runCatching { eng.probe() }
@@ -625,6 +626,7 @@ fun PlayerScreen(
                     if (p > 3_000L && (durMs <= 0L || p < durMs * 95 / 100)) p else 0L
                 }
             }
+            startedFromResumeMs.set(resume)
             eng.start(resume)
         }
         eng.onEnded = {
@@ -644,9 +646,21 @@ fun PlayerScreen(
             // 真播完 = 解码进程自然读到结尾(exit=0) / 时长为0 / 位置到片尾95%。
             // 单靠“位置≥95%时长”不够：探测时长常比实际内容长，会让“已播完”判成“未播完”→重试重播本集。
             val finished = eng.lastEndExitCode == 0 || dur <= 0L || pos >= dur * 95 / 100
+            // 从历史/续播点进入时，片尾本来就可能只剩一两秒。自然播完（exit=0）
+            // 说明确实接上了原来的进度，应允许自动下一集；后续集从 0 起播，
+            // 仍受 3 秒门槛保护，不会因源异常连续跳集。
+            val resumeAt = startedFromResumeMs.get()
+            val resumedNaturalEnd =
+                index == startIndex && resumeAt > 0L && eng.lastEndExitCode == 0
+            val canAutoNext = playedThisEpisode >= 3_000L || resumedNaturalEnd
             runCatching {
                 java.io.File(System.getProperty("user.home"), "kaixinguo-player-trace.log")
-                    .appendText("${System.currentTimeMillis()}\tEND idx=$index dur=$dur pos=$pos exit=${eng.lastEndExitCode} finished=$finished played=$playedThisEpisode autoNext=${PcStore.autoNextEpisode}\n")
+                    .appendText(
+                        "${System.currentTimeMillis()}\tEND idx=$index dur=$dur pos=$pos " +
+                            "exit=${eng.lastEndExitCode} finished=$finished played=$playedThisEpisode " +
+                            "resume=$resumeAt autoNext=${PcStore.autoNextEpisode} " +
+                            "canAutoNext=$canAutoNext\n",
+                    )
             }
             when {
                 !finished && !retryUsed -> {
@@ -659,8 +673,11 @@ fun PlayerScreen(
                     loading = false
                 }
                 index < episodes.size -> {
-                    // B②：只有本集确实播过 ≥3s 才自动连播；否则（近尾瞬跳/没真播）不 autoNext，杜绝级联跳过。
-                    if (PcStore.autoNextEpisode && playedThisEpisode >= 3_000L) index += 1
+                    // B②：通常需实播 ≥3s；但历史/续播点自然播到片尾是合法情况，允许接下一集。
+                    if (PcStore.autoNextEpisode && canAutoNext) {
+                        Log.d("Player", "自动连播第 $index 集 → 第 ${index + 1} 集")
+                        index += 1
+                    }
                 }
                 else -> {
                     // 本季最后一集播完了：多季剧要接「下一季第 1 集」（和安卓端一致）。
