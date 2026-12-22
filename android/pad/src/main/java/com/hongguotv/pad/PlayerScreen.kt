@@ -1241,10 +1241,15 @@ fun PlayerScreen(
         }
     }
 
-    /** 5 秒没操作才收起；焦点一旦在按钮行/浮层上就不自动收，必须由用户按返回收起。 */
+    /**
+     * 5 秒没操作才收起。
+     *
+     * 注意：焦点在按钮行时也不能排除自动收起，否则用户按下键唤出控制条后，
+     * 播放键拿到焦点就会让 5 秒计时直接返回，控制条永久挂在画面上。
+     * 收起后由下面的 visible 监听统一清焦点并把焦点还给全屏层。
+     */
     LaunchedEffect(ui.controlsVisible, ui.menu, ui.editing, ui.lastActionAt, playing, chromeFocused) {
-        if (!ui.controlsVisible || !playing || ui.menu != PlayerMenu.None ||
-            ui.editing || chromeFocused) {
+        if (!ui.controlsVisible || !playing || ui.menu != PlayerMenu.None || ui.editing) {
             return@LaunchedEffect
         }
         delay(5000)
