@@ -29,7 +29,7 @@ N = [
     dict(id="P-HISTORY", layer="L1", name="PC 历史页", summary="本地/云端历史、筛选、管理、继续播。", files=["LibraryScreens.kt: HistoryPage"]),
     dict(id="P-LIBRARY", layer="L1", name="PC 追更/预约/我的", summary="追更提醒、预约、收藏/点赞入口、账号同步码。", files=["LibraryScreens.kt: FollowsPage/ReservePage/MinePage"]),
     dict(id="P-DETAIL", layer="L1", name="PC 详情页", summary="详情、选集、季、剧评、相关推荐、继续看。", files=["DetailScreen.kt"]),
-    dict(id="P-PLAYER", layer="L1", name="PC 播放器", summary="起播、切集、清晰度、倍速、队列、预取、看门狗、历史、弹幕、评论。**独立全屏播放页(进入播放隐藏「刷剧」侧栏)**；顶栏=返回/剧名·集数/详情·选集；底部控制条 播放/倍速/清晰度/选集/音量/全屏；Esc 退出播放。2026-12-19（1.2.171）：清晰度菜单可实时开关 GPU 画面增强，舞台尺寸防抖后传给引擎按最终显示尺寸直出；暂停时只记状态，恢复/起播生效。2026-12-22（1.2.176）：历史/续播点自然播到片尾时允许自动切一次下一集，后续集仍从 0 秒开始并保留 3 秒防连续跳集保护。", files=["Player.kt"]),
+    dict(id="P-PLAYER", layer="L1", name="PC 播放器", summary="起播、切集、清晰度、倍速、队列、预取、看门狗、历史、弹幕、评论。**独立全屏播放页(进入播放隐藏「刷剧」侧栏)**；顶栏=返回/剧名·集数/详情·选集；底部控制条 播放/倍速/清晰度/选集/音量/全屏；Esc 退出播放。2026-12-19（1.2.171）：清晰度菜单可实时开关 GPU 画面增强，舞台尺寸防抖后传给引擎按最终显示尺寸直出；暂停时只记状态，恢复/起播生效。2026-12-22（1.2.176）：历史/续播点自然播到片尾时允许自动切一次下一集，后续集仍从 0 秒开始并保留 3 秒防连续跳集保护。2026-12-23（1.2.177）：下一集后台预热 probe/视频首帧/音频首段，片尾通过持久共享声卡直接接管，旧集尾部排空后无静音空洞接新集；预热失败/格式变化自动回退单集流程。", files=["Player.kt", "VideoEngine.kt", "SeamlessAudioBus.kt", "PlaybackPrefetch.kt"]),
     dict(id="P-FEED", layer="L1", name="PC 刷剧", summary="整屏连播、换剧、预览不记历史；**后 5 部第一集真实流预取（warmFeed），进页即预拉下一页**。", files=["FeedPlayerScreen.kt: FeedPlayerPage", "Player.kt: embedded"]),
     dict(id="P-LOGIN", layer="L1", name="PC 登录/配对", summary="短信 MFA、账号 cookies、匹配码同步。", files=["PcLogin.kt", "PcLoginScreen.kt"]),
     dict(id="P-DONATE", layer="L1", name="PC 打赏浮层", summary="展示打赏码，不接支付 SDK。", files=["Donate.kt"]),
@@ -710,7 +710,7 @@ aside{width:310px;flex:0 0 auto;border-right:1px solid var(--line);display:flex;
   <div class="brand"><b>开心果 · 架构世界树</b><span>改前查上下游 · 改后同步这棵树</span></div>
   <input id="q" placeholder="搜索节点 / ID / 文件…  （按 / 聚焦）">
   <div class="tabs"><button id="tabExplore" class="on">探索</button><button id="tabBoard">全景</button><button id="tabReview">评审</button><button id="tabRefactor">合并/拆分</button><button id="tabPlan">修复顺序</button></div>
-  <div class="meta"><span><b id="nCount">0</b> 节点</span><span><b id="eCount">0</b> 条边</span><span><b>PC 1.2.176</b> / <b>Android 2.2.300</b></span></div>
+  <div class="meta"><span><b id="nCount">0</b> 节点</span><span><b id="eCount">0</b> 条边</span><span><b>PC 1.2.177</b> / <b>Android 2.2.300</b></span></div>
 </header>
 <main>
   <aside>

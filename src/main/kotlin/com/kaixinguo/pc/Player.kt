@@ -178,6 +178,9 @@ fun PlayerScreen(
     // 以前没带 key，第一部自动播到第 2 集后，后面每部都从第 2 集开始。
     var index by remember(seriesId) { mutableStateOf(startIndex.coerceAtLeast(1)) }
     var engine by remember { mutableStateOf<VideoEngine?>(null) }
+    val seamlessAudio = remember { SeamlessAudioBus() }
+    var preparedNext by remember { mutableStateOf<PreparedNext?>(null) }
+    var handoffPrepared by remember { mutableStateOf<PreparedNext?>(null) }
     var remote by remember { mutableStateOf<RemoteVideo?>(null) }
     var proxy by remember { mutableStateOf<StreamProxy?>(null) }
     var tiers by remember { mutableStateOf<List<PlayTier>>(emptyList()) }
@@ -495,169 +498,230 @@ fun PlayerScreen(
     // 起播 / 切集 / 换清晰度
     LaunchedEffect(index, episodes.size, quality, playAttempt) {
         val ep = episodes.getOrNull(index - 1) ?: return@LaunchedEffect
-        // 末帧定格：此处旧引擎还在（下面才 release），先把它的末帧钉住
-        if (engine?.frame != null) {
-            holdFrame = engine?.frame
-            holdVisible = true
-        }
-        loading = true
-        failed = null
-        interrupted = false
-        engine?.release()
-        engine = null
-        runCatching { proxy?.stop() }
-        runCatching { remote?.close() }
-        proxy = null
-        remote = null
-        danmaku = emptyList()
-        dmCursor = ""
-        dmMore = false
+        val currentEpisodeIndex = index
+        val startedFromResumeMs = java.util.concurrent.atomic.AtomicLong(0L)
+        var runningEngine: VideoEngine? = null
+        var handoffOk = false
 
-        // 预取条目直接用（始终最高档，无用户上限）
-        val warm = PlaybackPrefetch.take(ep.vid)
-        if (warm != null) {
-            Log.d("Prefetch", "命中第 $index 集预取（直链" + if (warm.proxy != null) " + 头部）" else "）")
+        val pendingHandoff = handoffPrepared
+        val adopted = pendingHandoff?.takeIf {
+            it.episodeIndex == currentEpisodeIndex && it.vid == ep.vid
+        }
+        if (pendingHandoff != null) {
+            handoffPrepared = null
+            if (adopted == null) pendingHandoff.releaseNow()
+        }
+        if (adopted != null) {
+            try {
+                val ok = withContext(Dispatchers.IO) {
+                    runCatching {
+                        engine?.awaitAudioFinished(1_200L)
+                        adopted.engine.activatePrepared()
+                    }.getOrDefault(false)
+                }
+                if (ok) {
+                    adopted.claim()
+                    val oldEngine = engine
+                    val oldProxy = proxy
+                    val oldRemote = remote
+                    oldEngine?.release()
+                    runCatching { oldProxy?.stop() }
+                    runCatching { oldRemote?.close() }
+                    val eng = adopted.engine
+                    runningEngine = eng
+                    engine = eng
+                    remote = adopted.entry.remote
+                    proxy = adopted.entry.proxy
+                    tiers = adopted.entry.tiers
+                    loadingNote = ""
+                    userPaused = false
+                    keyboardPaused = false
+                    engineReadyAt = System.currentTimeMillis()
+                    playedThisEpisode = 0L
+                    startedFromResumeMs.set(0L)
+                    loading = false
+                    failed = null
+                    interrupted = false
+                    danmaku = emptyList()
+                    dmCursor = ""
+                    dmMore = false
+                    handoffOk = true
+                    Log.d("Player", "无缝接管第 $currentEpisodeIndex 集")
+                } else {
+                    Log.d("Player", "预热接管失败，回退正常起播第 $currentEpisodeIndex 集")
+                }
+            } finally {
+                if (!handoffOk) adopted.releaseNow()
+            }
         }
 
-        val src = withContext(Dispatchers.IO) {
-            fun normalSource(): PlaySource {
-                var list = runCatching { PlaybackApi.tiers(ep.vid, priority = true) }.getOrDefault(emptyList())
-                // 全 VVC 集要先等服务端转码：以前这里直接往下 play()，
-                // 202 转码中会被当成取流失败。等 job 完成再取一次档位。
-                if (list.isEmpty()) {
-                    val job = PlaybackApi.pendingJob(ep.vid)
-                    if (job != null) {
-                        val done = PlaybackApi.awaitTranscode(job, 60_000L)
-                        PlaybackApi.clearPendingJob(ep.vid)
-                        if (done) {
-                            list = runCatching { PlaybackApi.tiers(ep.vid, priority = true) }.getOrDefault(emptyList())
+        if (!handoffOk) {
+            // 末帧定格：此处旧引擎还在（下面才 release），先把它的末帧钉住
+            if (engine?.frame != null) {
+                holdFrame = engine?.frame
+                holdVisible = true
+            }
+            loading = true
+            failed = null
+            interrupted = false
+            engine?.release()
+            engine = null
+            runCatching { proxy?.stop() }
+            runCatching { remote?.close() }
+            proxy = null
+            remote = null
+            danmaku = emptyList()
+            dmCursor = ""
+            dmMore = false
+
+            // 预取条目直接用（始终最高档，无用户上限）
+            val warm = PlaybackPrefetch.take(ep.vid)
+            if (warm != null) {
+                Log.d("Prefetch", "命中第 $currentEpisodeIndex 集预取（直链" + if (warm.proxy != null) " + 头部）" else "）")
+            }
+
+            val src = withContext(Dispatchers.IO) {
+                fun normalSource(): PlaySource {
+                    var list = runCatching { PlaybackApi.tiers(ep.vid, priority = true) }.getOrDefault(emptyList())
+                    // 全 VVC 集要先等服务端转码：以前这里直接往下 play()，
+                    // 202 转码中会被当成取流失败。等 job 完成再取一次档位。
+                    if (list.isEmpty()) {
+                        val job = PlaybackApi.pendingJob(ep.vid)
+                        if (job != null) {
+                            val done = PlaybackApi.awaitTranscode(job, 60_000L)
+                            PlaybackApi.clearPendingJob(ep.vid)
+                            if (done) {
+                                list = runCatching { PlaybackApi.tiers(ep.vid, priority = true) }.getOrDefault(emptyList())
+                            }
                         }
                     }
+                    tiers = list
+                    // 始终最高档（服务端只回 1 档=最高）；不给用户选清晰度。
+                    val picked = list.maxByOrNull { it.height }
+                    val info = picked?.toPlayInfo() ?: PlaybackApi.play(ep.vid, 1004)
+                    val rv = RemoteVideo(info)
+                    rv.prepare()
+                    val px = StreamProxy(rv)
+                    px.start()
+                    return PlaySource.Stream(rv, px, info)
                 }
-                tiers = list
-                // 始终最高档（服务端只回 1 档=最高）；不给用户选清晰度。
-                val picked = list.maxByOrNull { it.height }
-                val info = picked?.toPlayInfo() ?: PlaybackApi.play(ep.vid, 1004)
-                val rv = RemoteVideo(info)
-                rv.prepare()
-                val px = StreamProxy(rv)
-                px.start()
-                return PlaySource.Stream(rv, px, info)
-            }
-            try {
-                if (warm != null) {
-                    // 预取接手单独兜底：直链可能已过期/头部失效，失败就丢掉预取重来，
-                    // 不能让一次预取失败把整集判成「取不到」
-                    try {
-                        tiers = warm.tiers
-                        val rv = warm.remote
-                        val px = warm.proxy
-                        if (rv != null && px != null) {
-                            PlaySource.Stream(rv, px, warm.info)
-                        } else {
-                            val fresh = RemoteVideo(warm.info)
-                            fresh.prepare()
-                            val p2 = StreamProxy(fresh)
-                            p2.start()
-                            PlaySource.Stream(fresh, p2, warm.info)
+                try {
+                    if (warm != null) {
+                        // 预取接手单独兜底：直链可能已过期/头部失效，失败就丢掉预取重来，
+                        // 不能让一次预取失败把整集判成「取不到」
+                        try {
+                            tiers = warm.tiers
+                            val rv = warm.remote
+                            val px = warm.proxy
+                            if (rv != null && px != null) {
+                                PlaySource.Stream(rv, px, warm.info)
+                            } else {
+                                val fresh = RemoteVideo(warm.info)
+                                fresh.prepare()
+                                val p2 = StreamProxy(fresh)
+                                p2.start()
+                                PlaySource.Stream(fresh, p2, warm.info)
+                            }
+                        } catch (t: Throwable) {
+                            Log.e("Player", "预取接手失败（第 $currentEpisodeIndex 集），回退重新取流: ${t.message}", t)
+                            runCatching { warm.release() }
+                            normalSource()
                         }
-                    } catch (t: Throwable) {
-                        Log.e("Player", "预取接手失败（第 $index 集），回退重新取流: ${t.message}", t)
-                        runCatching { warm.release() }
+                    } else {
                         normalSource()
                     }
-                } else {
-                    normalSource()
+                } catch (t: Throwable) {
+                    Log.e("Player", "第 $currentEpisodeIndex 集起播取流失败: ${t.message}", t)
+                    lastSrcErr = t.message.orEmpty()
+                    null
                 }
-            } catch (t: Throwable) {
-                Log.e("Player", "第 $index 集起播取流失败: ${t.message}", t)
-                lastSrcErr = t.message.orEmpty()
-                null
             }
-        }
-        if (src == null) {
-            warm?.release()
-            loading = false
+            if (src == null) {
+                warm?.release()
+                loading = false
+                loadingNote = ""
+                // 不再甩给用户「本版不内置取流服务」——这句话只有在真的没配地址时才对，
+                // 而绝大多数失败是网络波动/片源。真实原因已经打在日志里，界面只给可行动的说法。
+                failed = "这一集暂时取不到（网络波动或片源问题），点「重试」再试一次"
+                return@LaunchedEffect
+            }
+            if (src is PlaySource.Stream) {
+                remote = src.remote
+                proxy = src.proxy
+            }
             loadingNote = ""
-            // 不再甩给用户「本版不内置取流服务」——这句话只有在真的没配地址时才对，
-            // 而绝大多数失败是网络波动/片源。真实原因已经打在日志里，界面只给可行动的说法。
-            failed = "这一集暂时取不到（网络波动或片源问题），点「重试」再试一次"
-            return@LaunchedEffect
-        }
-        if (src is PlaySource.Stream) {
-            remote = src.remote
-            proxy = src.proxy
-        }
-        loadingNote = ""
 
-        val eng = VideoEngine((src as PlaySource.Stream).proxy.url)
-        eng.setDisplaySize(stageWpx.toInt(), stageHpx.toInt())
-        eng.setImageEnhancement(imageEnhancementOn)
-        engine = eng
-        // 换集/起播：新引擎从 0 开始播，暂停状态和「启动宽限」一起重置
-        userPaused = false
-        keyboardPaused = false
-        engineReadyAt = System.currentTimeMillis()
-        playedThisEpisode = 0L
-        val startedFromResumeMs = java.util.concurrent.atomic.AtomicLong(0L)
-        withContext(Dispatchers.IO) {
-            val _pt0 = System.currentTimeMillis()
-            runCatching { eng.probe() }
-            val _pms = System.currentTimeMillis() - _pt0
-            if (_pms > 1_500) runCatching {
-                java.io.File(System.getProperty("user.home"), "kaixinguo-player-trace.log")
-                    .appendText("${System.currentTimeMillis()}\tSLOWPROBE idx=$index ms=$_pms\n")
-            }
-            eng.setVolume(if (muted) 0f else volume)
-            eng.setSpeed(speed)
-            // 起播位置（A/B/C 治本）：
-            // - 显式选集（Detail 传 startMs=-1）→ 一律从头，**不回落 posOf**（否则近尾瞬跳+连播级联）；
-            // - 非首集（自动连播/上一集/下一集，index!=startIndex）→ 一律从 0；
-            // - 首集且带显式秒数（历史页/继续看）→ 用该秒数（正常续播）；
-            // - 首集无显式秒数（首页/找剧等"续播意图"）→ 用 posOf，但**≥95% 时长视为近尾不续播，改 0**。
-            val durMs = runCatching { eng.info?.durationMs ?: 0L }.getOrDefault(0L)
-            val resume = when {
-                embedded -> 0L
-                index != startIndex -> 0L
-                startMs > 0L -> startMs
-                startMs < 0L -> 0L
-                else -> {
-                    val p = PcStore.posOf(ep.vid)
-                    if (p > 3_000L && (durMs <= 0L || p < durMs * 95 / 100)) p else 0L
+            val eng = VideoEngine((src as PlaySource.Stream).proxy.url, seamlessAudio)
+            eng.setDisplaySize(stageWpx.toInt(), stageHpx.toInt())
+            eng.setImageEnhancement(imageEnhancementOn)
+            engine = eng
+            runningEngine = eng
+            // 换集/起播：新引擎从 0 开始播，暂停状态和「启动宽限」一起重置
+            userPaused = false
+            keyboardPaused = false
+            engineReadyAt = System.currentTimeMillis()
+            playedThisEpisode = 0L
+            withContext(Dispatchers.IO) {
+                val _pt0 = System.currentTimeMillis()
+                runCatching { eng.probe() }
+                val _pms = System.currentTimeMillis() - _pt0
+                if (_pms > 1_500) runCatching {
+                    java.io.File(System.getProperty("user.home"), "kaixinguo-player-trace.log")
+                        .appendText("${System.currentTimeMillis()}\tSLOWPROBE idx=$currentEpisodeIndex ms=$_pms\n")
                 }
+                eng.setVolume(if (muted) 0f else volume)
+                eng.setSpeed(speed)
+                // 起播位置（A/B/C 治本）：
+                // - 显式选集（Detail 传 startMs=-1）→ 一律从头，**不回落 posOf**（否则近尾瞬跳+连播级联）；
+                // - 非首集（自动连播/上一集/下一集，index!=startIndex）→ 一律从 0；
+                // - 首集且带显式秒数（历史页/继续看）→ 用该秒数（正常续播）；
+                // - 首集无显式秒数（首页/找剧等"续播意图"）→ 用 posOf，但**≥95% 时长视为近尾不续播，改 0**。
+                val durMs = runCatching { eng.info?.durationMs ?: 0L }.getOrDefault(0L)
+                val resume = when {
+                    embedded -> 0L
+                    currentEpisodeIndex != startIndex -> 0L
+                    startMs > 0L -> startMs
+                    startMs < 0L -> 0L
+                    else -> {
+                        val p = PcStore.posOf(ep.vid)
+                        if (p > 3_000L && (durMs <= 0L || p < durMs * 95 / 100)) p else 0L
+                    }
+                }
+                startedFromResumeMs.set(resume)
+                eng.start(resume)
             }
-            startedFromResumeMs.set(resume)
-            eng.start(resume)
         }
-        eng.onEnded = {
+
+        val activeEngine = runningEngine ?: return@LaunchedEffect
+        activeEngine.onEnded = {
             // 自然播完到下一集之间也有一个极短的「旧引擎已停、新引擎未建」窗口，
             // 把启动宽限从这里就开始算，避免 500ms 轮询刚好落进去把控制栏点亮
             engineReadyAt = System.currentTimeMillis()
             // 关键：引擎进程退出**不等于**这一集播完了 —— 断网/片源断流/解码进程被杀
             // 都会走到这里。以前一律当播完自动跳下一集，连续断就一路跳到最后一集，
             // 历史被写坏。现在只有位置到片尾（≥95%）才算播完。
-            val dur = runCatching { eng.info?.durationMs ?: 0L }.getOrDefault(0L)
+            val dur = runCatching { activeEngine.info?.durationMs ?: 0L }.getOrDefault(0L)
             // 位置取「音频时钟」和「真实已播挂钟」里较大的那个：音频起播有延迟会让时钟略慢，
             // 用挂钟兜住，避免画面已放到片尾却因时钟偏慢被误判成断流。
             val pos = maxOf(
-                runCatching { eng.positionMs }.getOrDefault(0L),
-                runCatching { eng.playbackElapsedMs() }.getOrDefault(0L),
+                runCatching { activeEngine.positionMs }.getOrDefault(0L),
+                runCatching { activeEngine.playbackElapsedMs() }.getOrDefault(0L),
             )
             // 真播完 = 解码进程自然读到结尾(exit=0) / 时长为0 / 位置到片尾95%。
             // 单靠“位置≥95%时长”不够：探测时长常比实际内容长，会让“已播完”判成“未播完”→重试重播本集。
-            val finished = eng.lastEndExitCode == 0 || dur <= 0L || pos >= dur * 95 / 100
+            val finished = activeEngine.lastEndExitCode == 0 || dur <= 0L || pos >= dur * 95 / 100
             // 从历史/续播点进入时，片尾本来就可能只剩一两秒。自然播完（exit=0）
             // 说明确实接上了原来的进度，应允许自动下一集；后续集从 0 起播，
             // 仍受 3 秒门槛保护，不会因源异常连续跳集。
             val resumeAt = startedFromResumeMs.get()
             val resumedNaturalEnd =
-                index == startIndex && resumeAt > 0L && eng.lastEndExitCode == 0
+                currentEpisodeIndex == startIndex && resumeAt > 0L && activeEngine.lastEndExitCode == 0
             val canAutoNext = playedThisEpisode >= 3_000L || resumedNaturalEnd
             runCatching {
                 java.io.File(System.getProperty("user.home"), "kaixinguo-player-trace.log")
                     .appendText(
-                        "${System.currentTimeMillis()}\tEND idx=$index dur=$dur pos=$pos " +
-                            "exit=${eng.lastEndExitCode} finished=$finished played=$playedThisEpisode " +
+                        "${System.currentTimeMillis()}\tEND idx=$currentEpisodeIndex dur=$dur pos=$pos " +
+                            "exit=${activeEngine.lastEndExitCode} finished=$finished played=$playedThisEpisode " +
                             "resume=$resumeAt autoNext=${PcStore.autoNextEpisode} " +
                             "canAutoNext=$canAutoNext\n",
                     )
@@ -672,11 +736,22 @@ fun PlayerScreen(
                     interrupted = true
                     loading = false
                 }
-                index < episodes.size -> {
+                currentEpisodeIndex < episodes.size -> {
                     // B②：通常需实播 ≥3s；但历史/续播点自然播到片尾是合法情况，允许接下一集。
                     if (PcStore.autoNextEpisode && canAutoNext) {
-                        Log.d("Player", "自动连播第 $index 集 → 第 ${index + 1} 集")
-                        index += 1
+                        val nextEpisode = episodes.getOrNull(currentEpisodeIndex)
+                        val candidate = preparedNext?.takeIf {
+                            it.episodeIndex == currentEpisodeIndex + 1 && it.vid == nextEpisode?.vid
+                        }
+                        if (candidate != null) {
+                            candidate.claim()
+                            preparedNext = null
+                            handoffPrepared = candidate
+                            Log.d("Player", "无缝预热命中第 ${currentEpisodeIndex + 1} 集")
+                        } else {
+                            Log.d("Player", "自动连播第 $currentEpisodeIndex 集 → 第 ${currentEpisodeIndex + 1} 集")
+                        }
+                        if (index == currentEpisodeIndex) index = currentEpisodeIndex + 1
                     }
                 }
                 else -> {
@@ -705,7 +780,7 @@ fun PlayerScreen(
         loading = false
 
         if (danmakuOn) {
-            val dur = eng.info?.durationMs ?: 0L
+            val dur = activeEngine.info?.durationMs ?: 0L
             val win = withContext(Dispatchers.IO) {
                 runCatching { Api.danmakuPage(ep.vid, seriesId, 0, dur, "") }.getOrNull()
             }
@@ -779,6 +854,51 @@ fun PlayerScreen(
             prepareHeadFor = index + 1,
             prepareHeadFor2 = index + 2,   // 前 2 集都预热头部，连播更稳的秒切
         )
+    }
+
+    // 真正无缝：下一集在后台提前 probe + 解出首帧/首段音频，切集时只接管预热引擎。
+    // 预热失败不会影响正常起播，onEnded 会自动回退到原来的单集流程。
+    val enginePlaying = engine?.playing == true
+    LaunchedEffect(
+        engine,
+        enginePlaying,
+        index,
+        episodes.size,
+        imageEnhancementOn,
+        speed,
+        stageWpx,
+        stageHpx,
+        PcStore.maxHeight,
+        PcStore.autoNextEpisode,
+        embedded,
+    ) {
+        val cur = engine ?: return@LaunchedEffect
+        if (!enginePlaying || cur !== engine || embedded || !PcStore.autoNextEpisode ||
+            index >= episodes.size || episodes.isEmpty()
+        ) {
+            return@LaunchedEffect
+        }
+        val next = episodes.getOrNull(index) ?: return@LaunchedEffect
+        if (next.vid.isEmpty()) return@LaunchedEffect
+        val candidate = prepareNextEpisode(
+            episode = next,
+            episodeIndex = index + 1,
+            audioBus = seamlessAudio,
+            displayWidth = stageWpx,
+            displayHeight = stageHpx,
+            enhance = imageEnhancementOn,
+            speed = speed,
+            volume = if (muted) 0f else volume,
+            maxHeight = PcStore.maxHeight,
+        ) ?: return@LaunchedEffect
+        preparedNext = candidate
+        Log.d("Player", "已预热下一集：第 ${candidate.episodeIndex} 集")
+        try {
+            while (true) delay(1_000)
+        } finally {
+            if (preparedNext === candidate) preparedNext = null
+            candidate.releaseUnclaimed()
+        }
     }
 
     // 后面 3 集的「格式」预热：只拉档位表，不下载视频。
@@ -914,9 +1034,12 @@ fun PlayerScreen(
         onDispose {
             // 预取池整批释放：代理端口、socket、1MB 头部缓存都不留给后台
             PlaybackPrefetch.clear()
+            runCatching { preparedNext?.releaseNow() }
+            runCatching { handoffPrepared?.releaseNow() }
             runCatching { engine?.release() }
             runCatching { proxy?.stop() }
             runCatching { remote?.close() }
+            runCatching { seamlessAudio.close() }
         }
     }
 
@@ -2709,4 +2832,77 @@ private fun EmojiPanel(onPick: (String) -> Unit) {
 /** 一集的播放源：普通加密流（本地代理）或 VVC（本机转换后的干净 MP4）。 */
 private sealed interface PlaySource {
     class Stream(val remote: RemoteVideo, val proxy: StreamProxy, val info: com.hongguotv.pad.PlayInfo) : PlaySource
+}
+
+/**
+ * 已预热好的下一集：代理/头部、视频首帧、音频首段和 FFmpeg 进程都已就绪，
+ * 只等上一集自然播完后在 [PlayerScreen] 里激活接管。
+ */
+private class PreparedNext(
+    val episodeIndex: Int,
+    val vid: String,
+    val engine: VideoEngine,
+    val entry: PlaybackPrefetch.Entry,
+) {
+    @Volatile
+    private var claimed = false
+
+    fun claim() {
+        claimed = true
+    }
+
+    fun releaseUnclaimed() {
+        if (!claimed) releaseNow()
+    }
+
+    fun releaseNow() {
+        runCatching { engine.release() }
+        runCatching { entry.release() }
+    }
+}
+
+private suspend fun prepareNextEpisode(
+    episode: Episode,
+    episodeIndex: Int,
+    audioBus: SeamlessAudioBus,
+    displayWidth: Float,
+    displayHeight: Float,
+    enhance: Boolean,
+    speed: Float,
+    volume: Float,
+    maxHeight: Int,
+): PreparedNext? {
+    var entry: PlaybackPrefetch.Entry? = null
+    val deadline = System.currentTimeMillis() + 3_000L
+    while (entry == null && System.currentTimeMillis() < deadline) {
+        entry = PlaybackPrefetch.take(episode.vid)
+        if (entry == null) delay(80)
+    }
+    val ready = entry ?: PlaybackPrefetch.buildDetached(episode.vid, maxHeight) ?: return null
+    if (!ready.headDone || ready.remote == null || ready.proxy == null) {
+        ready.release()
+        return null
+    }
+    val engine = VideoEngine(ready.proxy.url, audioBus)
+    try {
+        engine.setDisplaySize(displayWidth.toInt(), displayHeight.toInt())
+        engine.setImageEnhancement(enhance)
+        engine.setVolume(volume)
+        engine.setSpeed(speed)
+        val probed = withContext(Dispatchers.IO) { runCatching { engine.probe() }.isSuccess }
+        if (!probed || !engine.prewarm()) {
+            runCatching { engine.release() }
+            runCatching { ready.release() }
+            return null
+        }
+        return PreparedNext(episodeIndex, episode.vid, engine, ready)
+    } catch (t: kotlinx.coroutines.CancellationException) {
+        runCatching { engine.release() }
+        runCatching { ready.release() }
+        throw t
+    } catch (_: Throwable) {
+        runCatching { engine.release() }
+        runCatching { ready.release() }
+        return null
+    }
 }

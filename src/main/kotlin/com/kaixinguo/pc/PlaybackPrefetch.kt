@@ -169,6 +169,24 @@ object PlaybackPrefetch {
         }
     }
 
+    /**
+     * 脱离预取池直接准备一集（含头部/代理）。用于无缝预热的设置变化重建，
+     * 或预取池尚未产出下一集时补齐；仍走统一并发闸门。
+     */
+    suspend fun buildDetached(vid: String, maxHeight: Int): Entry? {
+        var built: Entry? = null
+        return try {
+            val ok = PrefetchGate.guard("pf:$vid") {
+                built = withContext(Dispatchers.IO) { build(vid, maxHeight, prepareHead = true) }
+                built != null
+            }
+            if (ok) built else null
+        } catch (t: Throwable) {
+            built?.release()
+            throw t
+        }
+    }
+
     private fun build(vid: String, maxHeight: Int, prepareHead: Boolean): Entry? = runCatching {
         var tiers = PlaybackApi.tiers(vid)
         // 全 VVC 的集：非优先级请求会返回 202 并排进服务端转码 job。

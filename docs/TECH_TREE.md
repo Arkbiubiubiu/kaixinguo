@@ -3,7 +3,7 @@
 > **维护铁律**：每次改动软件（任何模块 / 参数 / 流程）都必须同步更新本树对应节点，并重跑 `docs/build_tech_tree.py` + `tools/check_tree.py` 并 scp `tech-tree.html` 到 `/srv/hgtv-update/`，保证这棵树永远等于最新、最准。**三处同步铁律：每一次更新/动作/修改/优化/发版后，本机工作区 ↔ GitHub（commit+push，HEAD==origin/main）↔ 服务器 /srv/hgtv-update（scp 后回读 sha256）必须是同一份。**
 
 > 基线：2026-12-19
-> PC 1.2.176 · Android 2.2.300（Pad/TV 同一套源码）· 服务端 8080(static/admin)/8082(api)/8081(dual)/9110/9118
+> PC 1.2.177 · Android 2.2.300（Pad/TV 同一套源码）· 服务端 8080(static/admin)/8082(api)/8081(dual)/9110/9118
 >
 > HTML 由 `docs/build_tech_tree.py` 生成；改完节点/边后运行它重新生成 `tech-tree.html`。
 > 修复顺序见 `docs/REMEDIATION_PLAN.md`，线上在运行看板「架构世界树 → 修复顺序」。
@@ -92,7 +92,7 @@
 | `P-HISTORY` | 历史页 | `LibraryScreens.kt` 的 `HistoryPage` | 本地/云端历史、筛选、管理、继续播 | `P-SHELL` | `D-HISTORY`, `D-ACCOUNT` |
 | `P-LIBRARY` | 追更/预约/我的 | `LibraryScreens.kt` 的 `FollowsPage`、`ReservePage`、`MinePage` | 追更提醒、预约、收藏/点赞入口、账号同步码 | `P-SHELL` | `D-ACCOUNT` |
 | `P-DETAIL` | 详情页 | `DetailScreen.kt` | 详情、选集、季、剧评、相关推荐、继续看 | `P-HOME` 等 | `D-DETAIL`, `D-PLAY` |
-| `P-PLAYER` | PC 播放器 | `Player.kt` | 起播、切集、清晰度、画面增强开关、倍速、队列、预取、看门狗、历史、弹幕、评论；1.2.171 起把舞台物理尺寸防抖传给引擎按窗口直出；1.2.176 历史/续播点自然播到片尾允许切一次下一集，后续集仍从 0 开始受 3 秒保护 | `P-DETAIL`, `P-HISTORY` | `D-PLAY`, `D-HISTORY`, `D-SOCIAL`, `X-PC-ENGINE` |
+| `P-PLAYER` | PC 播放器 | `Player.kt`, `VideoEngine.kt`, `SeamlessAudioBus.kt`, `PlaybackPrefetch.kt` | 起播、切集、清晰度、画面增强开关、倍速、队列、预取、看门狗、历史、弹幕、评论；1.2.171 起把舞台物理尺寸防抖传给引擎按窗口直出；1.2.176 历史/续播点自然播到片尾允许切一次下一集；1.2.177 下一集后台预热首帧/首段音频，片尾用持久共享声卡接管，失败自动回退 | `P-DETAIL`, `P-HISTORY` | `D-PLAY`, `D-HISTORY`, `D-SOCIAL`, `X-PC-ENGINE` |
 | `P-FEED` | PC 刷剧 | `FeedPlayerScreen.kt` 的 `FeedPlayerPage`，`Player.kt` 的 embedded 模式 | 整屏连播、换剧、预览不记历史 | `P-SHELL` | `D-CATALOG`, `D-PLAY` |
 | `P-LOGIN` | PC 登录/配对 | `PcLogin.kt`, `PcLoginScreen.kt` | 短信 MFA、账号 cookies、匹配码同步 | `P-SHELL`, `P-LIBRARY` | `D-ACCOUNT`, `C-API` |
 | `P-DONATE` | 打赏浮层 | `Donate.kt` | 展示打赏码，不接支付 SDK | `P-SHELL` | `C-UI`（码资源） |
@@ -603,6 +603,7 @@ flowchart LR
 - [ ] VVC 集走兼容接口/转码能播、有声音、可 seek、可倍速。
 - [ ] 切集/自动连播/低集数/高集数都不跳集、不黑屏、不死锁。
 - [ ] 从历史/续播点进入且片尾不足 3 秒时，自然播完会接下一集；无故断流仍停在当前集。
+- [ ] 正常连播两集以上：下一集提前预热，片尾接管无长静音/黑屏；预热失败会回退原流程。
 - [ ] 证书错误/404/5xx 会重取当前集，不会连跳。
 - [ ] 预取命中/未命中都不抢首帧带宽。
 - [ ] 8 秒卡顿看门狗只重试当前集，最多 2 次。
@@ -649,7 +650,7 @@ flowchart LR
 
 ## 9. 版本基线
 
-- PC：`1.2.176`（`build.gradle.kts` 的 `pcVersion`）
+- PC：`1.2.177`（`build.gradle.kts` 的 `pcVersion`）
 - Android：`2.2.300`（`android/pad/build.gradle.kts` 的 `versionCode=420`）
 - 服务端：`hgtv-update`（8080）、`dual-server`（8081）、`streamsrv`（9110）、`oroplay`（9118）
 - 公网：小请求走樱花 `dl.fabao.xin:44468`；转码大文件走 CF `tc.fabao.xin`；官网/看板 `hgtv.fabao.xin` / `kxg.fabao.xin`（frp-bar 自签已关、cpolar 已删）
@@ -674,7 +675,7 @@ flowchart LR
 | L1 | `P-HISTORY` | PC 历史页 | 本地/云端历史、筛选、管理、继续播。 |
 | L1 | `P-LIBRARY` | PC 追更/预约/我的 | 追更提醒、预约、收藏/点赞入口、账号同步码。 |
 | L1 | `P-DETAIL` | PC 详情页 | 详情、选集、季、剧评、相关推荐、继续看。 |
-| L1 | `P-PLAYER` | PC 播放器 | 起播、切集、清晰度、倍速、队列、预取、看门狗、历史、弹幕、评论。**独立全屏播放页(进入播放隐藏「刷剧」侧栏)**；顶栏=返回/剧名·集数/详情·选集；底部控制条 播放/倍速/清晰度/选集/音量/全屏；Esc 退出播放。2026-12-19（1.2.171）：清晰度菜单可实时开关 GPU 画面增强，舞台尺寸防抖后传给引擎按最终显示尺寸直出；暂停时只记状态，恢复/起播生效。2026-12-22（1.2.176）：历史/续播点自然播到片尾时允许自动切一次下一集，后续集仍从 0 秒开始并保留 3 秒防连续跳集保护。 |
+| L1 | `P-PLAYER` | PC 播放器 | 起播、切集、清晰度、倍速、队列、预取、看门狗、历史、弹幕、评论。**独立全屏播放页(进入播放隐藏「刷剧」侧栏)**；顶栏=返回/剧名·集数/详情·选集；底部控制条 播放/倍速/清晰度/选集/音量/全屏；Esc 退出播放。2026-12-19（1.2.171）：清晰度菜单可实时开关 GPU 画面增强，舞台尺寸防抖后传给引擎按最终显示尺寸直出；暂停时只记状态，恢复/起播生效。2026-12-22（1.2.176）：历史/续播点自然播到片尾时允许自动切一次下一集，后续集仍从 0 秒开始并保留 3 秒防连续跳集保护。2026-12-23（1.2.177）：下一集后台预热 probe/视频首帧/音频首段，片尾通过持久共享声卡直接接管，旧集尾部排空后无静音空洞接新集；预热失败/格式变化自动回退单集流程。 |
 | L1 | `P-FEED` | PC 刷剧 | 整屏连播、换剧、预览不记历史；**后 5 部第一集真实流预取（warmFeed），进页即预拉下一页**。 |
 | L1 | `P-LOGIN` | PC 登录/配对 | 短信 MFA、账号 cookies、匹配码同步。 |
 | L1 | `P-DONATE` | PC 打赏浮层 | 展示打赏码，不接支付 SDK。 |

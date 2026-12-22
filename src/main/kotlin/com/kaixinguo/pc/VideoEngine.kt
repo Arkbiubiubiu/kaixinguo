@@ -19,6 +19,7 @@ import org.jetbrains.skia.Image
 import org.jetbrains.skia.ImageInfo
 import java.io.File
 import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import javax.sound.sampled.AudioFormat
 import javax.sound.sampled.AudioSystem
@@ -35,7 +36,15 @@ import javax.sound.sampled.SourceDataLine
  *
  * 起播/切集/拖动 = 带 `-ss` 重启两个进程；暂停 = 停进程记位置。
  */
-class VideoEngine(private val sourceUrl: String) {
+class VideoEngine(
+    private val sourceUrl: String,
+    private val audioBus: SeamlessAudioBus? = null,
+) {
+
+    companion object {
+        private const val AUDIO_PREBUFFER_BYTES = 64 * 1024
+        private val AUDIO_STREAM_SEQ = java.util.concurrent.atomic.AtomicLong(0L)
+    }
 
     data class Info(
         val width: Int,
@@ -66,6 +75,19 @@ class VideoEngine(private val sourceUrl: String) {
     private var audioProc: Process? = null
     private var audioLine: SourceDataLine? = null
     private var audioThread: Thread? = null
+    private var sharedAudioLeaseId = 0L
+    @Volatile
+    private var sharedAudioStartOk = false
+    @Volatile
+    private var audioPrebufferReady: CountDownLatch? = null
+    @Volatile
+    private var audioBusReady: CountDownLatch? = null
+    @Volatile
+    private var audioStartWriting: CountDownLatch? = null
+    @Volatile
+    private var audioActivated = false
+    @Volatile
+    private var prewarmSeq = -1L
     @Volatile
     private var activeVideoSeq = -1L
     @Volatile
@@ -237,6 +259,96 @@ class VideoEngine(private val sourceUrl: String) {
         scope.launch { playFrom(atMs.coerceAtLeast(0L), seq) }
     }
 
+    /**
+     * 预热下一集：视频先解出首帧并停住，音频先解出首段 PCM；两者都不占用声卡。
+     *
+     * 调用前先 [probe] 并设置输出尺寸/增强/音量/倍速。成功后由 [activatePrepared]
+     * 在上一集片尾接管，实现切集时不再新建进程和声卡。
+     */
+    suspend fun prewarm(waitFirstFrameMs: Long = 4_000L): Boolean {
+        val seq = synchronized(lifecycleLock) {
+            if (released || audioBus == null) return false
+            prewarmSeq = -1L
+            val i = info ?: return false
+            stopping = false
+            baseMs = 0L
+            baseNanos = System.nanoTime()
+            positionMs = 0L
+            pausedAtMs = 0L
+            lastClockMs = 0L
+            lastPaintedMediaMs = 0L
+            lastClockSeen = -1L
+            lastClockMoveNanos = System.nanoTime()
+            playing = false
+            firstPainted = false
+            queue.clear()
+            lastEndExitCode = -999
+            val nextSeq = playSeq.incrementAndGet()
+            if (!startVideo(0L, i, nextSeq)) return false
+            val proc = videoProc ?: return false
+            pumpJob?.cancel()
+            scope.launch { readFrames(i, nextSeq, proc, activeVideoGpu) }
+            startAudio(0L, deferUntilActivated = true)
+            prewarmSeq = nextSeq
+            nextSeq
+        }
+        val deadline = System.currentTimeMillis() + waitFirstFrameMs
+        while (queue.isEmpty() && !stopping && !released &&
+            seq == playSeq.get() && System.currentTimeMillis() < deadline
+        ) {
+            delay(20)
+        }
+        if (queue.isEmpty() || stopping || released || seq != playSeq.get()) return false
+        synchronized(lifecycleLock) {
+            if (queue.isEmpty() || stopping || released || seq != playSeq.get()) return false
+            val first = queue.poll() ?: return false
+            val decoded = runCatching {
+                Image.makeFromEncoded(first.bytes).toComposeImageBitmap()
+            }.getOrNull() ?: return false
+            frame = decoded
+            positionMs = first.atMs
+            lastPaintedMediaMs = first.atMs
+            firstPainted = true
+        }
+        val prebuffer = audioPrebufferReady ?: return false
+        return prebuffer.await(2_000L, TimeUnit.MILLISECONDS)
+    }
+
+    /**
+     * 激活预热好的下一集。共享声卡会先把旧集已写入的尾部排空，再从同一 line 继续写；
+     * 首帧在 [prewarm] 时已备好，因此画面/声音几乎同时接上。
+     */
+    suspend fun activatePrepared(timeoutMs: Long = 3_000L): Boolean {
+        val seq = prewarmSeq
+        if (seq <= 0L || released || audioBus == null) return false
+        val prebuffer = audioPrebufferReady ?: return false
+        if (!prebuffer.await(timeoutMs, TimeUnit.MILLISECONDS)) return false
+        synchronized(lifecycleLock) {
+            if (released || stopping || seq != playSeq.get() || frame == null) return false
+            audioActivated = true
+        }
+        val busReady = audioBusReady ?: return false
+        if (!busReady.await(timeoutMs, TimeUnit.MILLISECONDS) || !sharedAudioStartOk) return false
+        synchronized(lifecycleLock) {
+            if (released || stopping || seq != playSeq.get()) return false
+            baseMs = 0L
+            baseNanos = System.nanoTime()
+            positionMs = 0L
+            playing = true
+            userIntendsPlay = true
+            pumpJob?.cancel()
+            pumpJob = scope.launch { pumpLoop(seq) }
+            audioStartWriting?.countDown()
+            return true
+        }
+    }
+
+    fun awaitAudioFinished(timeoutMs: Long): Boolean {
+        val t = audioThread ?: return true
+        runCatching { t.join(timeoutMs) }
+        return !t.isAlive
+    }
+
     private suspend fun playFrom(atMs: Long, seq: Long) {
         val started = synchronized(lifecycleLock) {
             if (released || seq != playSeq.get()) return@synchronized false
@@ -337,6 +449,7 @@ class VideoEngine(private val sourceUrl: String) {
 
     fun setVolume(v: Float) {
         volume = v.coerceIn(0f, 1f)
+        audioBus?.setVolume(volume)
         runCatching { audioLine?.let { applyGain(it) } }
     }
 
@@ -446,17 +559,19 @@ class VideoEngine(private val sourceUrl: String) {
     // ---------------- 时钟 / 帧 ----------------
 
     private fun clockMs(): Long {
+        val sharedId = sharedAudioLeaseId
+        val sharedRaw = audioBus?.streamElapsedMs(sharedId)
         val line = audioLine
-        val raw = if (line != null) {
-            (line.longFramePosition * 1000.0 / 48_000.0).toLong()
-        } else {
-            (System.nanoTime() - baseNanos) / 1_000_000L
+        val raw = when {
+            sharedRaw != null -> sharedRaw
+            line != null -> (line.longFramePosition * 1000.0 / 48_000.0).toLong()
+            else -> (System.nanoTime() - baseNanos) / 1_000_000L
         }
         var ms = baseMs + (raw * speed).toLong()
         // 音频时钟 = 唯一主时钟。卡住就如实停住（画面/进度一起停），数据回来从原地接着走。
         // 绝不再「切挂钟」：挂钟不会停 → 会把卡顿伪装成照常播放，恢复后挂钟已跑远 → 永久音画不同步
         // （2026-12-15 事故：第2集音频时钟卡 31 秒 → 切挂钟 → 挂钟 59s 音频 18.9s → 差 40.3 秒）。
-        detectAudioStall(line != null, ms)
+        detectAudioStall(sharedRaw != null || line != null, ms)
         if (ms < lastClockMs) ms = lastClockMs
         lastClockMs = ms
         return ms
@@ -508,8 +623,11 @@ class VideoEngine(private val sourceUrl: String) {
                     // 也要触发播完/自动连播，别因为 firstPainted 永远 false 而卡住不动。
                     if (!stopping && queue.isEmpty() && videoProc?.isAlive == false) {
                         if (finishOrFallback(seq)) {
-                            playing = false
-                            onEnded?.invoke()
+                            try {
+                                onEnded?.invoke()
+                            } finally {
+                                playing = false
+                            }
                             return
                         }
                     }
@@ -538,8 +656,11 @@ class VideoEngine(private val sourceUrl: String) {
                         // 解码进程结束且队列空 → 播完
                         if (!stopping) {
                             if (finishOrFallback(seq)) {
-                                playing = false
-                                onEnded?.invoke()
+                                try {
+                                    onEnded?.invoke()
+                                } finally {
+                                    playing = false
+                                }
                                 return
                             }
                         }
@@ -718,24 +839,31 @@ class VideoEngine(private val sourceUrl: String) {
 
     // ---------------- 声音 ----------------
 
-    private fun startAudio(atMs: Long) {
+    private fun startAudio(atMs: Long, deferUntilActivated: Boolean = false) {
         val i = info ?: return
         // 治本：不再因 hasAudio=false 直接跳过音频。probe 的 hasAudio 可能因探测输出不完整而误判，
         // 一旦误判就整集无声。这里改为「总是尝试」：用 -map 0:a:0? 可选音轨映射，
         // 真没音轨时 ffmpeg 会正常结束、不报错、也无输出，天然安全。
         if (!i.hasAudio) traceAudio("startAudio: info.hasAudio=false, 仍尝试启动(防probe误判)")
         val exe = Ffmpeg.binary() ?: return
-        val filters = buildString {
-            append("volume=").append("%.2f".format(volume))
-            if (speed != 1f) append(",atempo=").append("%.3f".format(speed))
-        }
-        val cmd = listOf(
+        val filters = buildList {
+            // 共享声卡模式的音量由持久 line 的 MASTER_GAIN 统一控制，避免每集
+            // 把建流时的旧音量烘进 FFmpeg 滤波后再叠加一遍。
+            if (audioBus == null) add("volume=" + "%.2f".format(volume))
+            if (speed != 1f) add("atempo=" + "%.3f".format(speed))
+        }.joinToString(",")
+        val cmd = mutableListOf(
             exe.absolutePath, "-hide_banner", "-loglevel", "error",
             "-ss", "%.3f".format(atMs / 1000.0),
             "-i", sourceUrl,
             "-map", "0:a:0?",
             "-vn",
-            "-af", filters,
+        )
+        if (filters.isNotEmpty()) {
+            cmd += "-af"
+            cmd += filters
+        }
+        cmd += listOf(
             "-ac", "2", "-ar", "48000",
             "-f", "s16le",
             "pipe:1",
@@ -749,6 +877,15 @@ class VideoEngine(private val sourceUrl: String) {
         val gen = audioSeq.incrementAndGet()
         traceAudio("startAudio 启动 at=${atMs}ms pid=${runCatching { proc.pid() }.getOrNull()}")
 
+        if (audioBus != null) {
+            startSharedAudioThread(audioBus, proc, gen, deferUntilActivated)
+            return
+        }
+
+        startLegacyAudioThread(proc, gen)
+    }
+
+    private fun startLegacyAudioThread(proc: Process, gen: Long) {
         audioThread = Thread {
             if (gen != audioSeq.get()) return@Thread   // 已被更新的 startAudio 取代
             val fmt = AudioFormat(48_000f, 16, 2, true, false)
@@ -798,6 +935,115 @@ class VideoEngine(private val sourceUrl: String) {
         }.apply { isDaemon = true; name = "kxg-audio"; start() }
     }
 
+    private fun startSharedAudioThread(
+        bus: SeamlessAudioBus,
+        proc: Process,
+        gen: Long,
+        deferUntilActivated: Boolean,
+    ) {
+        val streamId = AUDIO_STREAM_SEQ.incrementAndGet()
+        sharedAudioLeaseId = streamId
+        sharedAudioStartOk = false
+        audioActivated = !deferUntilActivated
+        val prebufReady = CountDownLatch(1)
+        val busReady = CountDownLatch(1)
+        val go = CountDownLatch(1)
+        audioPrebufferReady = prebufReady
+        audioBusReady = busReady
+        audioStartWriting = go
+
+        audioThread = Thread {
+            val prebuffer = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(16 * 1024)
+            var eof = false
+            var total = 0L
+            var anyData = false
+            try {
+                if (gen != audioSeq.get()) return@Thread
+                if (deferUntilActivated) {
+                    while (!stopping && gen == audioSeq.get() &&
+                        !released && prebuffer.size() < AUDIO_PREBUFFER_BYTES
+                    ) {
+                        val n = try {
+                            proc.inputStream.read(buf)
+                        } catch (e: Throwable) {
+                            traceAudio("音频预读异常: ${e.message}")
+                            break
+                        }
+                        if (n < 0) {
+                            eof = true
+                            break
+                        }
+                        if (n > 0) prebuffer.write(buf, 0, n)
+                    }
+                    prebufReady.countDown()
+                    while (!audioActivated && !stopping && gen == audioSeq.get() && !released) {
+                        Thread.sleep(10)
+                    }
+                    if (stopping || gen != audioSeq.get() || released) return@Thread
+                    if (!bus.beginStream(streamId, seamlessFromPrevious = true)) {
+                        traceAudio("共享声卡接管失败(seamless)")
+                        return@Thread
+                    }
+                    sharedAudioStartOk = true
+                    busReady.countDown()
+                    if (!go.await(5, TimeUnit.SECONDS)) return@Thread
+                } else {
+                    prebufReady.countDown()
+                    if (!bus.beginStream(streamId, seamlessFromPrevious = false)) {
+                        traceAudio("共享声卡启动失败，回退独立声卡")
+                        startLegacyAudioThread(proc, gen)
+                        return@Thread
+                    }
+                    sharedAudioStartOk = true
+                    busReady.countDown()
+                    go.countDown()
+                }
+
+                fun writeAll(data: ByteArray, offset: Int, length: Int): Boolean {
+                    var at = offset
+                    val end = offset + length
+                    while (at < end) {
+                        if (stopping || gen != audioSeq.get() || released) return false
+                        val written = bus.write(streamId, data, at, end - at)
+                        if (written <= 0) {
+                            traceAudio("共享声卡写入失败 w=$written")
+                            return false
+                        }
+                        at += written
+                        total += written
+                        anyData = true
+                    }
+                    return true
+                }
+
+                val buffered = prebuffer.toByteArray()
+                if (buffered.isNotEmpty() && !writeAll(buffered, 0, buffered.size)) return@Thread
+                while (!eof && !stopping && gen == audioSeq.get() && !released) {
+                    val n = try {
+                        proc.inputStream.read(buf)
+                    } catch (e: Throwable) {
+                        traceAudio("音频读取异常: ${e.message}")
+                        break
+                    }
+                    if (n < 0) {
+                        eof = true
+                        break
+                    }
+                    if (n > 0 && !writeAll(buf, 0, n)) return@Thread
+                }
+                if (eof) traceAudio("音频流EOF(读到${total}字节,有数据=${anyData})")
+            } finally {
+                prebufReady.countDown()
+                busReady.countDown()
+                go.countDown()
+                val natural = eof && !stopping && gen == audioSeq.get() && !released
+                bus.finishStream(streamId, flush = !natural)
+                traceAudio("音频线程退出 total=$total anyData=$anyData")
+            }
+        }.apply { isDaemon = true; name = "kxg-audio-shared"; start() }
+    }
+
     private fun applyGain(line: SourceDataLine) {
         runCatching {
             if (line.isControlSupported(javax.sound.sampled.FloatControl.Type.MASTER_GAIN)) {
@@ -812,15 +1058,24 @@ class VideoEngine(private val sourceUrl: String) {
     private fun stopProcesses() {
         stopping = true
         queue.clear()
-        // 关键：seek/切集/换速会走 stopProcesses。以前这里不关旧 audioLine，
-        // 旧 SourceDataLine 一直占着声卡（声卡常是独占的），新的 startAudio 拿不到 line → 有画面没声音。
-        // 在启动新音频前把旧线彻底关掉。
+        if (audioBus != null) {
+            val lease = sharedAudioLeaseId
+            if (lease != 0L) audioBus.finishStream(lease, flush = true)
+            sharedAudioLeaseId = 0L
+            sharedAudioStartOk = false
+            audioActivated = false
+        }
+        // 非共享模式或共享声卡失败后的独立声卡回退，都由单集在这里关闭。
         runCatching {
             audioLine?.let { l ->
                 runCatching { l.stop() }; runCatching { l.flush() }; runCatching { l.close() }
             }
         }
         audioLine = null
+        audioPrebufferReady?.countDown()
+        audioBusReady?.countDown()
+        audioStartWriting?.countDown()
+        prewarmSeq = -1L
         runCatching { videoProc?.destroyForcibly() }
         runCatching { audioProc?.destroyForcibly() }
         videoProc = null
