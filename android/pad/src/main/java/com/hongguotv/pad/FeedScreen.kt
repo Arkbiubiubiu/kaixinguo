@@ -31,6 +31,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.focusable
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.FocusProperties
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
@@ -63,7 +65,6 @@ private enum class TvFeedPanel {
     InitialCategory,
     Actions,
     CategorySwitch,
-    More,
 }
 
 /**
@@ -223,6 +224,13 @@ fun FeedScreen(
     var moreLoading by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val errorRetryFocus = remember { FocusRequester() }
+    val initialCategoryFocus = remember { List(feedLabels.size) { FocusRequester() } }
+    val switchCategoryFocus = remember { List(feedLabels.size) { FocusRequester() } }
+    val switchReturnFocus = remember { FocusRequester() }
+    val actionExitFocus = remember { FocusRequester() }
+    val actionCategoryFocus = remember { FocusRequester() }
+    val actionBlockFocus = remember { FocusRequester() }
+    val actionRetryFocus = remember { FocusRequester() }
 
     // TV 首次只选择分类；播放中的返回面板与首次分类面板分开，不再混用一个布尔。
     var picked by remember { mutableStateOf(!isTv || returningSession) }
@@ -258,6 +266,22 @@ fun FeedScreen(
         tab = index
         if (same) reload++
         tvPanel = TvFeedPanel.None
+    }
+
+    fun blockCurrent() {
+        val cur = cards.getOrNull(cursor) ?: return
+        Store.blockFeedSeries(cur.seriesId, cur.title)
+        val filtered = cards.filter { it.seriesId != cur.seriesId }
+        cards = filtered
+        UiMemo.feedReturnKeep = false
+        tvPanel = TvFeedPanel.None
+        if (filtered.isEmpty()) {
+            loading = true
+            reload++
+        } else {
+            cursor = cursor.coerceIn(0, filtered.lastIndex)
+            FeedPreload.request(filtered, cursor + 1)
+        }
     }
     // 屏蔽清单是增强项，不能挡菜单或首个视频。等第一页请求结束后再静默同步；
     // 即使服务端超时，也只影响跨设备屏蔽，不影响立即播放。
@@ -439,7 +463,6 @@ fun FeedScreen(
                 TvFeedPanel.None
             }
             TvFeedPanel.CategorySwitch -> TvFeedPanel.Actions
-            TvFeedPanel.More -> TvFeedPanel.Actions
             TvFeedPanel.Actions -> TvFeedPanel.None
             TvFeedPanel.None -> TvFeedPanel.None
         }
@@ -620,10 +643,22 @@ fun FeedScreen(
                             Text("选择刷剧分类", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
                             Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                                 feedLabels.forEachIndexed { index, label ->
+                                    val self = initialCategoryFocus[index]
+                                    val prevReq = initialCategoryFocus[(index - 1 + feedLabels.size) % feedLabels.size]
+                                    val nextReq = initialCategoryFocus[(index + 1) % feedLabels.size]
                                     FeedPickButton(
                                         label = label,
                                         initialFocus = index == tab,
                                         selected = index == tab,
+                                        focusRequester = self,
+                                        focusLinks = {
+                                            left = prevReq
+                                            right = nextReq
+                                            up = self
+                                            down = self
+                                            previous = prevReq
+                                            next = nextReq
+                                        },
                                     ) { pickCategory(index) }
                                 }
                             }
@@ -644,87 +679,122 @@ fun FeedScreen(
                             Text("换分类", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                                 feedLabels.forEachIndexed { index, label ->
+                                    val self = switchCategoryFocus[index]
+                                    val prevReq = switchCategoryFocus[(index - 1 + feedLabels.size) % feedLabels.size]
+                                    val nextReq = switchCategoryFocus[(index + 1) % feedLabels.size]
                                     FeedPickButton(
                                         label = label,
                                         initialFocus = index == tab,
                                         selected = index == tab,
+                                        focusRequester = self,
+                                        focusLinks = {
+                                            left = prevReq
+                                            right = nextReq
+                                            up = self
+                                            down = switchReturnFocus
+                                            previous = prevReq
+                                            next = nextReq
+                                        },
                                     ) { pickCategory(index) }
                                 }
                             }
-                            FeedSheetButton("返回", compact = true) { tvPanel = TvFeedPanel.Actions }
+                            FeedSheetButton(
+                                "返回",
+                                compact = true,
+                                focusRequester = switchReturnFocus,
+                                focusLinks = {
+                                    val selected = switchCategoryFocus[tab.coerceIn(0, feedLabels.lastIndex)]
+                                    up = selected
+                                    down = switchReturnFocus
+                                    left = switchReturnFocus
+                                    right = switchReturnFocus
+                                    previous = selected
+                                    next = switchReturnFocus
+                                },
+                            ) { tvPanel = TvFeedPanel.Actions }
                         }
 
-                        TvFeedPanel.Actions -> Column(
-                            modifier = Modifier
-                                .width(440.dp)
-                                .padding(bottom = 36.dp)
-                                .clip(RoundedCornerShape(18.dp))
-                                .background(Color(0xF218181D))
-                                .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(18.dp))
-                                .padding(24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Text("刷剧操作", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                            current?.let {
-                                Text(
-                                    "${it.title} · 第 ${cursor + 1} 部",
-                                    color = Color.White.copy(alpha = 0.62f),
-                                    fontSize = 14.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            FeedSheetButton("继续播放", initialFocus = true) { tvPanel = TvFeedPanel.None }
-                            FeedSheetButton("退出刷剧", danger = true) { leaveFeed() }
-                            FeedSheetButton("换分类") { tvPanel = TvFeedPanel.CategorySwitch }
-                            if (loadMoreError != null) {
-                                FeedSheetButton("重试加载下一批") {
-                                    loadMoreError = null
-                                    tvPanel = TvFeedPanel.None
-                                    scope.launch { loadMoreFresh(loadGeneration) }
+                        TvFeedPanel.Actions -> {
+                            val hasRetry = loadMoreError != null
+                            val lastAction = if (hasRetry) actionRetryFocus else actionBlockFocus
+                            Column(
+                                modifier = Modifier
+                                    .width(440.dp)
+                                    .padding(bottom = 36.dp)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(Color(0xF218181D))
+                                    .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(18.dp))
+                                    .padding(24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Text("刷剧操作", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                                current?.let {
+                                    Text(
+                                        "${it.title} · 第 ${cursor + 1} 部",
+                                        color = Color.White.copy(alpha = 0.62f),
+                                        fontSize = 14.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
                                 }
-                            }
-                            FeedSheetButton("更多设置", compact = true) { tvPanel = TvFeedPanel.More }
-                            Text("返回继续播放 · 方向键选择", color = Color.White.copy(alpha = 0.48f), fontSize = 13.sp)
-                        }
-
-                        TvFeedPanel.More -> Column(
-                            modifier = Modifier
-                                .width(440.dp)
-                                .padding(bottom = 36.dp)
-                                .clip(RoundedCornerShape(18.dp))
-                                .background(Color(0xF218181D))
-                                .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(18.dp))
-                                .padding(24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Text("更多设置", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                            current?.let { cur ->
-                                FeedSheetButton("不再看《${cur.title}》") {
-                                    Store.blockFeedSeries(cur.seriesId, cur.title)
-                                    val filtered = cards.filter { it.seriesId != cur.seriesId }
-                                    cards = filtered
-                                    UiMemo.feedReturnKeep = false
-                                    tvPanel = TvFeedPanel.None
-                                    if (filtered.isEmpty()) {
-                                        loading = true
-                                        reload++
-                                    } else {
-                                        cursor = cursor.coerceIn(0, filtered.lastIndex)
-                                        FeedPreload.request(filtered, cursor + 1)
+                                FeedSheetButton(
+                                    "退出刷剧",
+                                    danger = true,
+                                    initialFocus = true,
+                                    focusRequester = actionExitFocus,
+                                    focusLinks = {
+                                        up = lastAction
+                                        down = actionCategoryFocus
+                                        left = actionExitFocus
+                                        right = actionExitFocus
+                                        previous = lastAction
+                                        next = actionCategoryFocus
+                                    },
+                                ) { leaveFeed() }
+                                FeedSheetButton(
+                                    "换分类",
+                                    focusRequester = actionCategoryFocus,
+                                    focusLinks = {
+                                        up = actionExitFocus
+                                        down = actionBlockFocus
+                                        left = actionCategoryFocus
+                                        right = actionCategoryFocus
+                                        previous = actionExitFocus
+                                        next = actionBlockFocus
+                                    },
+                                ) { tvPanel = TvFeedPanel.CategorySwitch }
+                                FeedSheetButton(
+                                    "屏蔽这部剧",
+                                    focusRequester = actionBlockFocus,
+                                    focusLinks = {
+                                        up = actionCategoryFocus
+                                        down = if (hasRetry) actionRetryFocus else actionExitFocus
+                                        left = actionBlockFocus
+                                        right = actionBlockFocus
+                                        previous = actionCategoryFocus
+                                        next = if (hasRetry) actionRetryFocus else actionExitFocus
+                                    },
+                                ) { blockCurrent() }
+                                if (hasRetry) {
+                                    FeedSheetButton(
+                                        "重试加载下一批",
+                                        focusRequester = actionRetryFocus,
+                                        focusLinks = {
+                                            up = actionBlockFocus
+                                            down = actionExitFocus
+                                            left = actionRetryFocus
+                                            right = actionRetryFocus
+                                            previous = actionBlockFocus
+                                            next = actionExitFocus
+                                        },
+                                    ) {
+                                        loadMoreError = null
+                                        tvPanel = TvFeedPanel.None
+                                        scope.launch { loadMoreFresh(loadGeneration) }
                                     }
                                 }
-                            }
-                            if (Store.feedBlockedEntries.isNotEmpty()) {
-                                FeedSheetButton("清除屏蔽（${Store.feedBlockedEntries.size}）") {
-                                    Store.clearFeedBlocked()
-                                    tvPanel = TvFeedPanel.Actions
-                                }
-                            }
-                            FeedSheetButton("返回", initialFocus = true, compact = true) {
-                                tvPanel = TvFeedPanel.Actions
+                                Text("按返回继续播放 · 方向键选择", color = Color.White.copy(alpha = 0.48f), fontSize = 13.sp)
                             }
                         }
 
@@ -742,9 +812,12 @@ private fun FeedPickButton(
     label: String,
     initialFocus: Boolean,
     selected: Boolean = false,
+    focusRequester: FocusRequester? = null,
+    focusLinks: FocusProperties.() -> Unit = {},
     onSelect: () -> Unit,
 ) {
-    val fr = remember { FocusRequester() }
+    val ownRequester = remember { FocusRequester() }
+    val fr = focusRequester ?: ownRequester
     var focused by remember { mutableStateOf(false) }
     Text(
         label,
@@ -752,6 +825,7 @@ private fun FeedPickButton(
         fontSize = 18.sp,
         fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium,
         modifier = Modifier
+            .focusProperties(focusLinks)
             .focusRequester(fr)
             .onFocusChanged { focused = it.isFocused }
             .onKeyEvent { e ->
@@ -787,9 +861,12 @@ private fun FeedSheetButton(
     initialFocus: Boolean = false,
     danger: Boolean = false,
     compact: Boolean = false,
+    focusRequester: FocusRequester? = null,
+    focusLinks: FocusProperties.() -> Unit = {},
     onSelect: () -> Unit,
 ) {
-    val fr = remember { FocusRequester() }
+    val ownRequester = remember { FocusRequester() }
+    val fr = focusRequester ?: ownRequester
     var focused by remember { mutableStateOf(false) }
     val height = if (compact) 44.dp else 56.dp
     val background = when {
@@ -807,6 +884,7 @@ private fun FeedSheetButton(
         Modifier
             .fillMaxWidth()
             .height(height)
+            .focusProperties(focusLinks)
             .focusRequester(fr)
             .onFocusChanged { focused = it.isFocused }
             .onKeyEvent { event ->

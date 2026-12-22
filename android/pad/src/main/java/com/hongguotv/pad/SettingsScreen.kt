@@ -52,6 +52,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -124,6 +125,20 @@ fun SettingsScreen() {
     val scope = rememberCoroutineScope()
     val settingsFirstFocus = remember { FocusRequester() }
     val storageFocus = remember { FocusRequester() }
+    val blockedToggleFocus = remember { FocusRequester() }
+    val blockedCollapseFocus = remember { FocusRequester() }
+    val blockedRowFocuses = remember { mutableMapOf<String, FocusRequester>() }
+    var blocked by remember { mutableStateOf(Store.feedBlockedEntries) }
+    var blockedExpanded by remember { mutableStateOf(false) }
+    var blockedPendingFocus by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(blockedPendingFocus) {
+        val sid = blockedPendingFocus ?: return@LaunchedEffect
+        repeat(2) { androidx.compose.runtime.withFrameNanos { } }
+        blockedRowFocuses[sid]?.let { runCatching { it.requestFocus() } }
+        blockedPendingFocus = null
+    }
+
     Column(Modifier.fillMaxSize()) {
         PageHeader(title = "设置")
         LazyColumn(
@@ -410,8 +425,6 @@ fun SettingsScreen() {
             }
             item {
                 // 刷剧屏蔽管理：列出被"不再看这部剧"屏蔽的剧，可逐部恢复/全部恢复
-                var blocked by remember { mutableStateOf(Store.feedBlockedEntries) }
-                val blockedFocus = remember { FocusRequester() }
                 Box(
                     Modifier
                         .fillMaxWidth()
@@ -419,67 +432,114 @@ fun SettingsScreen() {
                         .padding(16.dp),
                 ) {
                     Column {
-                        Text(
-                            "刷剧屏蔽",
-                            color = TextMain,
-                            fontSize = if (isTv) 18.sp else 17.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            if (blocked.isEmpty()) "没有屏蔽任何剧"
-                            else "已屏蔽 ${blocked.size} 部（只在刷剧里隐藏，搜索/榜单照常能搜到）",
-                            color = TextDim,
-                            fontSize = if (isTv) 15.sp else 13.sp,
-                            lineHeight = if (isTv) 22.sp else 18.sp,
-                        )
-                        if (blocked.isNotEmpty()) {
-                            Spacer(Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    "刷剧屏蔽",
+                                    color = TextMain,
+                                    fontSize = if (isTv) 18.sp else 17.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    if (blocked.isEmpty()) "没有屏蔽任何剧"
+                                    else "已屏蔽 ${blocked.size} 部（只在刷剧里隐藏，搜索/榜单照常能搜到）",
+                                    color = TextDim,
+                                    fontSize = if (isTv) 15.sp else 13.sp,
+                                    lineHeight = if (isTv) 22.sp else 18.sp,
+                                )
+                            }
+                            if (blocked.isNotEmpty()) {
+                                Spacer(Modifier.width(16.dp))
+                                PageActionButton(
+                                    if (blockedExpanded) "收起" else "展开 ${blocked.size} 部",
+                                    selected = blockedExpanded,
+                                    modifier = Modifier.focusRequester(blockedToggleFocus),
+                                ) {
+                                    blockedExpanded = !blockedExpanded
+                                }
+                            }
+                        }
+                        if (blocked.isNotEmpty() && blockedExpanded) {
+                            Spacer(Modifier.height(14.dp))
                             blocked.forEach { (sid, title) ->
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        title.ifBlank { sid },
-                                        color = TextMain,
-                                        fontSize = if (isTv) 16.sp else 14.sp,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    Spacer(Modifier.width(10.dp))
-                                    PageActionButton("恢复", selected = false) {
-                                        Store.unblockFeedSeries(sid)
-                                        val remaining = Store.feedBlockedEntries
-                                        blocked = remaining
-                                        if (isTv) {
-                                            scope.launch {
-                                                androidx.compose.runtime.withFrameNanos { }
-                                                androidx.compose.runtime.withFrameNanos { }
-                                                if (remaining.isEmpty()) {
-                                                    runCatching { UiMemo.settingsList.scrollToItem(2) }
-                                                    androidx.compose.runtime.withFrameNanos { }
-                                                    runCatching { storageFocus.requestFocus() }
-                                                } else {
-                                                    runCatching { blockedFocus.requestFocus() }
+                                key(sid) {
+                                    val rowFocus = remember { FocusRequester() }
+                                    blockedRowFocuses[sid] = rowFocus
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            title.ifBlank { sid },
+                                            color = TextMain,
+                                            fontSize = if (isTv) 16.sp else 14.sp,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Spacer(Modifier.width(10.dp))
+                                        PageActionButton(
+                                            "恢复",
+                                            selected = false,
+                                            modifier = Modifier.focusRequester(rowFocus),
+                                        ) {
+                                            val oldIndex = blocked.indexOfFirst { it.first == sid }
+                                            Store.unblockFeedSeries(sid)
+                                            val remaining = Store.feedBlockedEntries
+                                            blocked = remaining
+                                            blockedExpanded = remaining.isNotEmpty()
+                                            if (remaining.isEmpty()) {
+                                                blockedPendingFocus = null
+                                                if (isTv) {
+                                                    scope.launch {
+                                                        androidx.compose.runtime.withFrameNanos { }
+                                                        androidx.compose.runtime.withFrameNanos { }
+                                                        runCatching { UiMemo.settingsList.scrollToItem(2) }
+                                                        androidx.compose.runtime.withFrameNanos { }
+                                                        runCatching { storageFocus.requestFocus() }
+                                                    }
                                                 }
+                                            } else if (isTv) {
+                                                val nextIndex = oldIndex.coerceAtLeast(0)
+                                                    .coerceAtMost(remaining.lastIndex)
+                                                blockedPendingFocus = remaining[nextIndex].first
                                             }
                                         }
                                     }
+                                    Spacer(Modifier.height(6.dp))
                                 }
-                                Spacer(Modifier.height(6.dp))
                             }
-                            Spacer(Modifier.height(4.dp))
-                            PageActionButton(
-                                "全部恢复",
-                                selected = false,
-                                modifier = Modifier.focusRequester(blockedFocus),
-                            ) {
-                                Store.clearFeedBlocked()
-                                blocked = Store.feedBlockedEntries
-                                if (isTv) {
-                                    scope.launch {
-                                        androidx.compose.runtime.withFrameNanos { }
-                                        androidx.compose.runtime.withFrameNanos { }
-                                        runCatching { UiMemo.settingsList.scrollToItem(2) }
-                                        androidx.compose.runtime.withFrameNanos { }
-                                        runCatching { storageFocus.requestFocus() }
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                PageActionButton(
+                                    "全部恢复",
+                                    selected = false,
+                                ) {
+                                    Store.clearFeedBlocked()
+                                    blocked = Store.feedBlockedEntries
+                                    blockedExpanded = false
+                                    blockedPendingFocus = null
+                                    if (isTv) {
+                                        scope.launch {
+                                            androidx.compose.runtime.withFrameNanos { }
+                                            androidx.compose.runtime.withFrameNanos { }
+                                            runCatching { UiMemo.settingsList.scrollToItem(2) }
+                                            androidx.compose.runtime.withFrameNanos { }
+                                            runCatching { storageFocus.requestFocus() }
+                                        }
+                                    }
+                                }
+                                PageActionButton(
+                                    "收起",
+                                    selected = false,
+                                    modifier = Modifier.focusRequester(blockedCollapseFocus),
+                                ) {
+                                    blockedExpanded = false
+                                    blockedPendingFocus = null
+                                    if (isTv) {
+                                        scope.launch {
+                                            androidx.compose.runtime.withFrameNanos { }
+                                            androidx.compose.runtime.withFrameNanos { }
+                                            runCatching { blockedToggleFocus.requestFocus() }
+                                        }
                                     }
                                 }
                             }
