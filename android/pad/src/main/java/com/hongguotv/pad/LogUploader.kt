@@ -5,6 +5,7 @@ import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.Executors
 
 /**
  * 客户端日志回传：每 10 分钟把 app.log 里「上次没发过的部分」发到服务器。
@@ -23,6 +24,13 @@ object LogUploader {
     private const val PREF = "log_upload"
     private const val KEY_OFFSET = "sent_offset"
     private const val INTERVAL_MS = 10 * 60 * 1000L
+    private val uploadLock = Any()
+    private val eventLock = Any()
+    private var eventRunning = false
+    private var eventRequested = false
+    private val eventExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "client-log-event").apply { isDaemon = true }
+    }
 
     fun start(context: Context) {
         val app = context.applicationContext
@@ -36,11 +44,70 @@ object LogUploader {
         }.apply { isDaemon = true; name = "client-log-upload" }.start()
     }
 
-    private fun uploadOnce(context: Context) {
+    /**
+     * 关键播放事件即时回传。
+     *
+     * 本地写入会同步 flush；这里稍等一小拍，让同一次异常前后的几行日志落齐。
+     * 上传失败时做短退避重试；仍失败则保留在 app.log，交给 10 分钟周期上传兜底。
+     */
+    fun requestUpload(context: Context) {
+        val app = context.applicationContext
+        val launch = synchronized(eventLock) {
+            eventRequested = true
+            if (eventRunning) {
+                false
+            } else {
+                eventRunning = true
+                true
+            }
+        }
+        if (launch) eventExecutor.execute { eventUploadLoop(app) }
+    }
+
+    private fun eventUploadLoop(context: Context) {
+        try {
+            while (true) {
+                if (runCatching { Thread.sleep(180L) }.isFailure) return
+                val shouldUpload = synchronized(eventLock) {
+                    if (!eventRequested) {
+                        eventRunning = false
+                        false
+                    } else {
+                        eventRequested = false
+                        true
+                    }
+                }
+                if (!shouldUpload) return
+                if (runCatching { uploadOnce(context) }.getOrDefault(false)) continue
+                for (wait in longArrayOf(1_500L, 4_000L, 10_000L)) {
+                    if (runCatching { Thread.sleep(wait) }.isFailure) return
+                    if (runCatching { uploadOnce(context) }.getOrDefault(false)) break
+                }
+            }
+        } finally {
+            val relaunch = synchronized(eventLock) {
+                eventRunning = false
+                if (eventRequested) {
+                    eventRunning = true
+                    true
+                } else {
+                    false
+                }
+            }
+            if (relaunch) eventExecutor.execute { eventUploadLoop(context) }
+        }
+    }
+
+    private fun uploadOnce(context: Context): Boolean =
+        synchronized(uploadLock) { uploadOnceLocked(context) }
+
+    private fun uploadOnceLocked(context: Context): Boolean {
         val file = File(context.filesDir, "app.log")
-        if (!file.exists() || file.length() == 0L) return
+        if (!file.exists()) return true
+        val initialLength = file.length()
+        if (initialLength == 0L) return true
         // 文件过大：只保留尾部 2MB，避免越滚越大
-        if (file.length() > 2 * 1024 * 1024) {
+        if (initialLength > 2 * 1024 * 1024) {
             runCatching {
                 val keep = file.readBytes().takeLast(1024 * 1024).toByteArray()
                 file.writeBytes(keep)
@@ -49,23 +116,24 @@ object LogUploader {
             }
         }
         val prefs = context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+        val snapshotEnd = file.length()
         var offset = prefs.getLong(KEY_OFFSET, 0L)
-        if (offset > file.length()) offset = 0L
-        val available = file.length() - offset
-        if (available <= 0) return
-        val start = maxOf(offset, file.length() - 256 * 1024)
+        if (offset > snapshotEnd) offset = 0L
+        val available = snapshotEnd - offset
+        if (available <= 0) return true
+        val start = maxOf(offset, snapshotEnd - 256 * 1024)
         val text = runCatching {
             java.io.RandomAccessFile(file, "r").use { raf ->
                 raf.seek(start)
-                val buf = ByteArray((file.length() - start).toInt())
+                val buf = ByteArray((snapshotEnd - start).toInt())
                 raf.readFully(buf)
                 String(buf, Charsets.UTF_8)
             }
-        }.getOrNull() ?: return
-        if (text.isBlank()) return
+        }.getOrNull() ?: return false
+        if (text.isBlank()) return true
 
         val base = BuildConfig.DEFAULT_PLAY_BASES.split(',')
-            .map { it.trim() }.firstOrNull { it.isNotEmpty() } ?: return
+            .map { it.trim() }.firstOrNull { it.isNotEmpty() } ?: return false
         // 唯一设备ID：首次生成并持久保存，用于服务端统计"设备台数"（同型号多台也能分开）
         val deviceId = prefs.getString("device_id", null)
             ?: java.util.UUID.randomUUID().toString().also {
@@ -93,7 +161,8 @@ object LogUploader {
             }
         }.getOrDefault(false)
         if (ok) {
-            prefs.edit().putLong(KEY_OFFSET, file.length()).apply()
+            prefs.edit().putLong(KEY_OFFSET, snapshotEnd).apply()
         }
+        return ok
     }
 }

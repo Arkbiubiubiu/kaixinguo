@@ -39,7 +39,7 @@ N = [
     dict(id="A-HOME", layer="L1", name="Android 首页", summary="三 tab、80dp 紧凑焦点信息条、竖向海报速览网格（TV 7 列/Pad 5 列）；不做首页继续看。Android 2.2.298：焦点信息用本次列表卡片快照，首包写 FreshAudit 对账。Android 2.2.299/2.2.300：取消上游仅 3 部的“猜你喜欢”和“继续发现”分组标题，所有本次卡片统一进网格；TV 一屏完整显示两排 14 部，7 列放大卡片，自适应高度完整圆角，向下接近底部自动补下一批。", files=["HomeFeed.kt", "FreshHomeBootstrap.kt", "FreshDisplayAudit.kt", "Ui.kt"]),
     dict(id="A-FEED", layer="L1", name="Android 刷剧", summary="整屏连播、上下换剧；Android 2.2.297 TV 首次进入只选三个分类，播放中返回改为底部面板，打开面板暂停、退出真正回首页并清空现场/预载；首次分类按返回直接退出。Android 2.2.298：邻剧预载按设备内存自适应，窗口内任务复用/升级接管，退出清空并取消旧任务。Android 2.2.301：TV 返回菜单精简为退出刷剧/换分类/屏蔽这部剧，返回键继续播放；菜单与分类选择焦点闭环锁在面板内，方向键不再漏到侧栏“打赏”。", files=["FeedScreen.kt", "FeedPreload.kt", "App.kt"]),
     dict(id="A-DETAIL", layer="L1", name="Android 详情页", summary="详情、选集、季、剧评、相关推荐、继续看；fresh 详情先显示，账号状态/历史后台补并局部重试；简介默认两行折叠；选集每 50 集分段；Android 2.2.299 删除“快速跳集”（−10/输入框/+10/跳转）整块，上方选择分段、下方直接显示该段剧集；从播放返回恢复实际播放集与焦点。", files=["DetailScreen.kt"]),
-    dict(id="A-PLAYER", layer="L1", name="Android 播放页", summary="起播、队列、预取、无缝切集、看门狗、历史、进度上报；详情走当前活跃新取窗/现拉，失败可重试，失败重试防连按，TV 媒体键/快进提示补齐。Android 2.2.298：刷剧起播用 takeOrAwait 接管在途预载（6s 总超时，未开始任务直接回退正常取流），低内存电视后续集预取上限 2。Android 2.2.302：修复 TV 按 ↓ 唤出控制条后因按钮行持有焦点导致 5 秒计时失效、控制条常驻；无操作 5 秒后照常收起并把焦点还给全屏层。", files=["PlayerScreen.kt"]),
+    dict(id="A-PLAYER", layer="L1", name="Android 播放页", summary="起播、队列、预取、无缝切集、看门狗、历史、进度上报；详情走当前活跃新取窗/现拉，失败可重试，失败重试防连按，TV 媒体键/快进提示补齐。Android 2.2.298：刷剧起播用 takeOrAwait 接管在途预载（6s 总超时，未开始任务直接回退正常取流），低内存电视后续集预取上限 2。Android 2.2.302：修复 TV 按 ↓ 唤出控制条后因按钮行持有焦点导致 5 秒计时失效、控制条常驻；无操作 5 秒后照常收起并把焦点还给全屏层。Android 2.2.303：播放器日志统一写入 app.log；卡顿重试、重试耗尽、播放器错误、详情/起播失败、空季与不支持编码时记录 series/episode/vid/pos/state/buffer/errorCode 并触发即时上传。", files=["PlayerScreen.kt"]),
     dict(id="A-CHROME", layer="L1", name="Android 播放控制条", summary="进度条、播放/暂停、上下集、倍速、清晰度、选集、弹幕设置；更多菜单首焦进入评论项。Android 2.2.302：TV 播放中无论按 ↑ 或 ↓ 唤出，焦点停在按钮行也参与 5 秒自动隐藏；暂停、打开浮层或输入弹幕时仍不收起。", files=["PlayerChrome.kt"]),
     dict(id="A-MISC", layer="L1", name="Android 其余页面", summary="找剧、排行、新剧、历史、收藏/点赞、追更、预约、我的、设置、演职员；UiMemo 只保留选择/滚动；Android 2.2.298 TV 全站统一 48dp/16sp、错误重试落焦，收藏每 4 部并发现拉 fresh 详情。Android 2.2.299：出品方/演职员页资料+全部作品增加 15 分钟内存缓存（最多 32 个，用户明确授权），同出品方返回立即显示并保留滚动位置，过期/失败重试才重拉。Android 2.2.301：设置里的刷剧屏蔽默认折叠并显示数量，展开后可逐条恢复/全部恢复/收起，恢复后的 TV 焦点落到相邻条目，清空后回到存储区。", files=["FindScreens.kt", "RankScreens.kt", "NewScreens.kt", "RecordsScreens.kt", "FollowScreens.kt", "AccountScreens.kt", "SettingsScreen.kt", "CreatorScreens.kt"]),
     dict(id="A-SOCIAL", layer="L1", name="Android 评论/弹幕/打赏", summary="单集评论、剧评、弹幕窗口/发送、打赏码。Android 2.2.298：TV 评论改焦点组，关闭/重试/回复/收起明确落焦，正文 16sp；回复可遥控展开、失败重试，发送绑定剧集/评论/代次防止旧响应串台。", files=["CommentsPanel.kt", "Danmaku.kt", "DonateDialog.kt"]),
@@ -54,7 +54,7 @@ N = [
     dict(id="D-SOCIAL", layer="L2", name="评论 / 弹幕", summary="单集评论、剧评、回复、点赞、弹幕拉取/发送/渲染。Android 2.2.298：评论/回复严格解析区分空列表与接口失败，页面可显示错误态与重试。", files=["CommentsPanel.kt", "Danmaku.kt", "Player.kt 弹幕层"]),
     dict(id="D-SETTINGS", layer="L2", name="设置 / 缓存", summary="播放设置、服务配置、缓存清理、刷剧屏蔽折叠管理、关于/更新入口。Android 2.2.301：刷剧屏蔽默认收起并显示已屏蔽数量，展开可逐条恢复、全部恢复或收起，不再让 14 条记录占满设置页。", files=["SettingsScreen.kt（PC/Android）", "Store / PcStore"]),
     dict(id="D-UPDATE", layer="L2", name="更新", summary="检查清单、下载、sha256、安装/重启。", files=["Updater.kt 两端", "UpdateProvider.kt", "ListUpdate.kt"]),
-    dict(id="D-LOG", layer="L2", name="客户端日志", summary="本地日志、脱敏、上传到 /api/clientlog。Android 2.2.298：FreshAudit 用 SHA-256 短哈希记录本次响应 ID/显示 ID、stale 数量与 age。", files=["ClientLog.kt", "LogUploader.kt", "FreshDisplayAudit.kt"]),
+    dict(id="D-LOG", layer="L2", name="客户端日志", summary="本地日志、脱敏、上传到 /api/clientlog。Android 2.2.298：FreshAudit 用 SHA-256 短哈希记录本次响应 ID/显示 ID、stale 数量与 age。Android 2.2.303：播放器改用共享 Log 写入 app.log；关键事件约 180ms 聚合后即时回传，连续事件单线程合并、失败 1.5/4/10 秒重试，普通日志仍每 10 分钟增量上传；上传按开始前快照边界记 offset，避免漏掉上传期间新增日志。", files=["ClientLog.kt", "LogUploader.kt", "FreshDisplayAudit.kt", "Log.kt", "MainActivity.kt"]),
 
     # L3 core
     dict(id="C-API", layer="L3", name="API / 签名 / 网络", summary="所有上游内容接口、服务器代取、取流、历史、书架、评论、弹幕。Android 2.2.296：共享 OkHttp 连接池与可中断调用；列表强制 refresh，只接受 cached=false 且 age=0；age 不满足改直连；剥离 relay 可能被旧热度污染的 rec_text，保留 rec_text_item；删除业务列表/相关/季/菜单/找剧筛选缓存。Android 2.2.298：cloudShelfIds 去重并保持收藏时间倒序；episodeCommentsStrict/commentRepliesStrict 区分接口失败与空结果。PC 找剧/搜索增加严格失败模式，并可先返回核心结果、在页面后台补热度。", files=["android/core/src/main/kotlin/com/hongguotv/pad/Api.kt", "src/main/kotlin/com/hongguotv/pad/Api.kt"]),
@@ -286,7 +286,7 @@ EDGES = [
     ("A-SHELL","A-TV-FOCUS","焦点/返回/遥控器"), ("A-SHELL","A-MEMO","状态记忆"),
     ("A-FEED","X-AN-CACHE","预载/缓存"), ("A-FEED","A-MEMO","刷剧现场"),
     ("A-DETAIL","A-PLAY-SOURCE","预热前2集"), ("A-DETAIL","A-MEMO","详情滚动/页签"),
-    ("A-PLAYER","A-PLAY-SESSION","状态分层"), ("A-PLAYER","A-PLAY-SOURCE","选档/预取"), ("A-PLAYER","A-CHROME","控制条"), ("A-PLAYER","X-AN-NET","本机代理明文"),
+    ("A-PLAYER","A-PLAY-SESSION","状态分层"), ("A-PLAYER","A-PLAY-SOURCE","选档/预取"), ("A-PLAYER","A-CHROME","控制条"), ("A-PLAYER","X-AN-NET","本机代理明文"), ("A-PLAYER","D-LOG","关键播放日志"),
     ("A-PLAY-SESSION","A-CHROME","读状态"), ("A-PLAY-SOURCE","C-API","playinfo/档位"), ("A-PLAY-SOURCE","C-PROXY","头部/本地代理"),
     ("X-AN-NOTIFY","D-ACCOUNT","追更更新数"), ("X-AN-NOTIFY","X-AN-STORE","基线fb_*"), ("X-AN-NOTIFY","C-API","followUpdates"),
     ("X-AN-NET","C-PROXY","放行localhost明文"), ("X-AN-NET","C-API","放行192.168.1.54明文"),
@@ -710,7 +710,7 @@ aside{width:310px;flex:0 0 auto;border-right:1px solid var(--line);display:flex;
   <div class="brand"><b>开心果 · 架构世界树</b><span>改前查上下游 · 改后同步这棵树</span></div>
   <input id="q" placeholder="搜索节点 / ID / 文件…  （按 / 聚焦）">
   <div class="tabs"><button id="tabExplore" class="on">探索</button><button id="tabBoard">全景</button><button id="tabReview">评审</button><button id="tabRefactor">合并/拆分</button><button id="tabPlan">修复顺序</button></div>
-  <div class="meta"><span><b id="nCount">0</b> 节点</span><span><b id="eCount">0</b> 条边</span><span><b>PC 1.2.177</b> / <b>Android 2.2.302</b></span></div>
+  <div class="meta"><span><b id="nCount">0</b> 节点</span><span><b id="eCount">0</b> 条边</span><span><b>PC 1.2.177</b> / <b>Android 2.2.303</b></span></div>
 </header>
 <main>
   <aside>

@@ -10,6 +10,7 @@ object Log {
     var sink: ((level: String, tag: String, message: String) -> Unit)? = null
 
     fun d(tag: String, message: String) = sink?.invoke("D", tag, message) ?: Unit
+    fun i(tag: String, message: String) = sink?.invoke("I", tag, message) ?: Unit
     fun e(tag: String, message: String) = sink?.invoke("E", tag, message) ?: Unit
 
     fun d(tag: String, message: String, error: Throwable) =

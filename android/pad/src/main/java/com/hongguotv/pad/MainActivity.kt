@@ -64,7 +64,12 @@ class MainActivity : ComponentActivity() {
             java.io.BufferedWriter(java.io.FileWriter(logFile, true))
         }.getOrNull()
         Log.sink = { level, tag, message ->
-            android.util.Log.println(if (level == "E") android.util.Log.ERROR else android.util.Log.DEBUG, tag, message)
+            val priority = when (level) {
+                "E" -> android.util.Log.ERROR
+                "I" -> android.util.Log.INFO
+                else -> android.util.Log.DEBUG
+            }
+            android.util.Log.println(priority, tag, message)
             runCatching {
                 logWriter?.let { w ->
                     synchronized(w) {

@@ -1,6 +1,5 @@
 package com.hongguotv.pad
 
-import android.util.Log
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
@@ -409,9 +408,9 @@ fun PlayerScreen(
                     if (result == android.view.PixelCopy.SUCCESS && !isMostlyBlack(bmp)) {
                         heldFrame = bmp
                         heldAt = t0
-                        android.util.Log.i("nextup", "held frame ${w}x$h ok")
+                        Log.i("nextup", "held frame ${w}x$h ok")
                     } else {
-                        android.util.Log.i("nextup", "held frame skip result=$result")
+                        Log.i("nextup", "held frame skip result=$result")
                     }
                 },
                 android.os.Handler(android.os.Looper.getMainLooper()),
@@ -502,7 +501,13 @@ fun PlayerScreen(
 
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                 val msg = error.message.orEmpty()
-                Log.e("Playback", "player error index=$curIndex code=${error.errorCode} $msg")
+                val errPos = runCatching { player.currentPosition }.getOrDefault(0L)
+                val errVid = episodes.getOrNull(curIndex - 1)?.vid.orEmpty()
+                Log.e(
+                    "Playback",
+                    "player error series=$seriesId ep=$curIndex vid=$errVid pos=$errPos code=${error.errorCode} $msg",
+                )
+                LogUploader.requestUpload(context)
                 // 证书错误/直链 404/旧地址：旧档位缓存可能还是自签证书域名或过期直链。
                 // 清掉档位缓存、清空 ExoPlayer 队列（防止它自己连跳几集），重取一次。
                 if (PlaybackErrorPolicy.isRecoverable(msg) && watchdog.consumeRetry()) {
@@ -521,7 +526,7 @@ fun PlayerScreen(
             override fun onRenderedFirstFrame() {
                 // 新一集真正出画了：撤掉换集时顶着的定格帧
                 if (heldVisible) {
-                    android.util.Log.i("nextup", "held frame release after ${System.currentTimeMillis() - heldAt}ms")
+                    Log.i("nextup", "held frame release after ${System.currentTimeMillis() - heldAt}ms")
                 }
                 heldVisible = false
                 heldFrame = null
@@ -620,6 +625,8 @@ fun PlayerScreen(
             if (Store.loggedIn) Store.setCard(Store.KEY_LIKE, Api.cardOfDetail(d), liked)
         } else {
             detailError = "详情没加载出来，检查网络后重试"
+            Log.e("Playback", "detail fail series=$seriesId retry=$detailRetry")
+            LogUploader.requestUpload(context)
         }
         detailLoaded = true
         if (detailError != null) {
@@ -687,6 +694,8 @@ fun PlayerScreen(
                 ps.preparing = false
                 ps.showSpinner = false
                 ps.failed = "这一季还没有上线的剧集"
+                Log.e("Playback", "empty episodes series=$seriesId startIndex=$startIndex")
+                LogUploader.requestUpload(context)
             }
             return@LaunchedEffect
         }
@@ -922,6 +931,7 @@ fun PlayerScreen(
             val badVid = episodes.getOrNull(index - 1)?.vid.orEmpty()
             episodes.getOrNull(index - 1)?.let { Store.markUnsupported(it.vid) }
             Log.e("Playback", "unsupported codec vid=$badVid series=$seriesId title=$title ep=$index")
+            LogUploader.requestUpload(context)
         } catch (e: Exception) {
             val raw = e.message ?: "起播失败"
             // 友好化：区分 转码中 / 服务器繁忙 / 网络 / 无可用源
@@ -933,6 +943,7 @@ fun PlayerScreen(
                 else -> "暂时无法播放这一集（无可用片源），可重试或换一集"
             }
             Log.e("Playback", "play fail raw=$raw")
+            LogUploader.requestUpload(context)
             // 刷剧取流失败不停在错误弹窗里连跳，给失败提示 + 重试（遥控器「确定」= 重试，见 tvKeys）
             ps.failed = friendly
             ps.preparing = false
@@ -1077,7 +1088,13 @@ fun PlayerScreen(
                     switching = ps.switching,
                 )) {
                     StallWatchdog.Decision.RETRY -> {
-                        Log.e("Playback", "stalled index=$index pos=$position retry=${watchdog.retryCount}")
+                        val curVid = episodes.getOrNull(index - 1)?.vid.orEmpty()
+                        Log.e(
+                            "Playback",
+                            "stalled series=$seriesId ep=$index vid=$curVid pos=$position " +
+                                "state=${player.playbackState} buffer=${player.bufferedPosition} " +
+                                "retry=${watchdog.retryCount}",
+                        )
                         // 第一次卡顿先降一档再重试：电视硬解 1080 偶发卡死，720 通常就正常
                         if (watchdog.retryCount == 1 && Store.maxHeight > 720 && (defWant == 0 || defWant > 720)) {
                             defWant = 720
@@ -1088,10 +1105,18 @@ fun PlayerScreen(
                         // 卡顿时给用户明确提示（片源波动正在自动恢复），别只对着黑屏干等
                         prepareNote = "片源波动，正在自动恢复…"
                         ps.attempt += 1
+                        LogUploader.requestUpload(context)
                     }
                     StallWatchdog.Decision.GIVE_UP -> {
+                        val curVid = episodes.getOrNull(index - 1)?.vid.orEmpty()
+                        Log.e(
+                            "Playback",
+                            "watchdog give up series=$seriesId ep=$index vid=$curVid " +
+                                "pos=$position retry=${watchdog.retryCount}",
+                        )
                         ps.failed = "播放卡住了，点「重试」再试一次"
                         ps.preparing = false
+                        LogUploader.requestUpload(context)
                     }
                     StallWatchdog.Decision.NONE -> Unit
                 }
