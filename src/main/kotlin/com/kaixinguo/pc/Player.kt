@@ -661,34 +661,61 @@ fun PlayerScreen(
             keyboardPaused = false
             engineReadyAt = System.currentTimeMillis()
             playedThisEpisode = 0L
-            withContext(Dispatchers.IO) {
+            val probeOk = withContext(Dispatchers.IO) {
                 val _pt0 = System.currentTimeMillis()
-                runCatching { eng.probe() }
+                val probeResult = runCatching { eng.probe() }
                 val _pms = System.currentTimeMillis() - _pt0
                 if (_pms > 1_500) runCatching {
                     java.io.File(System.getProperty("user.home"), "kaixinguo-player-trace.log")
                         .appendText("${System.currentTimeMillis()}\tSLOWPROBE idx=$currentEpisodeIndex ms=$_pms\n")
                 }
-                eng.setVolume(if (muted) 0f else volume)
-                eng.setSpeed(speed)
-                // 起播位置（A/B/C 治本）：
-                // - 显式选集（Detail 传 startMs=-1）→ 一律从头，**不回落 posOf**（否则近尾瞬跳+连播级联）；
-                // - 非首集（自动连播/上一集/下一集，index!=startIndex）→ 一律从 0；
-                // - 首集且带显式秒数（历史页/继续看）→ 用该秒数（正常续播）；
-                // - 首集无显式秒数（首页/找剧等"续播意图"）→ 用 posOf，但**≥95% 时长视为近尾不续播，改 0**。
-                val durMs = runCatching { eng.info?.durationMs ?: 0L }.getOrDefault(0L)
-                val resume = when {
-                    embedded -> 0L
-                    currentEpisodeIndex != startIndex -> 0L
-                    startMs > 0L -> startMs
-                    startMs < 0L -> 0L
-                    else -> {
-                        val p = PcStore.posOf(ep.vid)
-                        if (p > 3_000L && (durMs <= 0L || p < durMs * 95 / 100)) p else 0L
+                if (probeResult.isFailure) {
+                    Log.e(
+                        "Player",
+                        "第 $currentEpisodeIndex 集片源信息读取失败: ${probeResult.exceptionOrNull()?.message}",
+                    )
+                    runCatching {
+                        java.io.File(System.getProperty("user.home"), "kaixinguo-player-trace.log")
+                            .appendText(
+                                "${System.currentTimeMillis()}\tPROBE_FAIL idx=$currentEpisodeIndex ms=$_pms " +
+                                    "err=${probeResult.exceptionOrNull()?.message}\n",
+                            )
                     }
+                    false
+                } else {
+                    eng.setVolume(if (muted) 0f else volume)
+                    eng.setSpeed(speed)
+                    // 起播位置（A/B/C 治本）：
+                    // - 显式选集（Detail 传 startMs=-1）→ 一律从头，**不回落 posOf**（否则近尾瞬跳+连播级联）；
+                    // - 非首集（自动连播/上一集/下一集，index!=startIndex）→ 一律从 0；
+                    // - 首集且带显式秒数（历史页/继续看）→ 用该秒数（正常续播）；
+                    // - 首集无显式秒数（首页/找剧等"续播意图"）→ 用 posOf，但**≥95% 时长视为近尾不续播，改 0**。
+                    val durMs = runCatching { eng.info?.durationMs ?: 0L }.getOrDefault(0L)
+                    val resume = when {
+                        embedded -> 0L
+                        currentEpisodeIndex != startIndex -> 0L
+                        startMs > 0L -> startMs
+                        startMs < 0L -> 0L
+                        else -> {
+                            val p = PcStore.posOf(ep.vid)
+                            if (p > 3_000L && (durMs <= 0L || p < durMs * 95 / 100)) p else 0L
+                        }
+                    }
+                    startedFromResumeMs.set(resume)
+                    eng.start(resume)
+                    true
                 }
-                startedFromResumeMs.set(resume)
-                eng.start(resume)
+            }
+            if (!probeOk) {
+                loading = false
+                failed = "片源信息读取不完整，点「重试」再试一次"
+                runCatching { eng.release() }
+                runCatching { proxy?.stop() }
+                runCatching { remote?.close() }
+                if (engine === eng) engine = null
+                proxy = null
+                remote = null
+                return@LaunchedEffect
             }
         }
 

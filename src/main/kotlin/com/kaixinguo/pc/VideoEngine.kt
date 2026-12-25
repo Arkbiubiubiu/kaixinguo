@@ -44,6 +44,7 @@ class VideoEngine(
     companion object {
         private const val AUDIO_PREBUFFER_BYTES = 64 * 1024
         private val AUDIO_STREAM_SEQ = java.util.concurrent.atomic.AtomicLong(0L)
+        private const val PROBE_TERMINAL = "At least one output file must be specified"
     }
 
     data class Info(
@@ -52,6 +53,15 @@ class VideoEngine(
         val fps: Double,
         val hasAudio: Boolean,
         val durationMs: Long,
+    )
+
+    private data class ProbeParsed(
+        val width: Int?,
+        val height: Int?,
+        val fps: Double?,
+        val hasAudio: Boolean,
+        val durationMs: Long?,
+        val complete: Boolean,
     )
 
     var frame by mutableStateOf<ImageBitmap?>(null)
@@ -172,61 +182,91 @@ class VideoEngine(
 
     fun probe(): Info {
         val exe = Ffmpeg.binary() ?: error("缺少 ffmpeg")
-        val p = ProcessBuilder(exe.absolutePath, "-hide_banner", "-i", sourceUrl)
-            .redirectErrorStream(true).start()
-        // 关键治本：以前这里 `p.inputStream.readText()` 会把整个进程输出读到 EOF 才返回，
-        // 而它排在 waitFor(8s) 之前 —— 一旦上游 CDN 连上后挂起、ffmpeg 探测不退出，
-        // readText() 就永久阻塞，整个「起播」卡在 probe 里（用户看到的是每集之间黑屏转圈几十秒）。
-        // 现在改成：后台线程持续读输出，主线程最多等 5 秒就强杀，用已读到的输出继续（正常<1s，异常≤5s）。
-        val sb = StringBuilder()
-        val reader = Thread {
-            runCatching {
-                p.inputStream.bufferedReader().use { r ->
-                    val buf = CharArray(4096)
-                    while (true) {
-                        val n = r.read(buf)
-                        if (n < 0) break
-                        synchronized(sb) { sb.append(buf, 0, n) }
-                        // 探测需要 Duration + Video + Audio 三类信息。
-                        // 关键教训：以前只要 Duration+Video 就提前退出，导致 Audio 行还没读到就返回，
-                        // hasAudio 被误判成 false → startAudio 直接跳过 → 「有画面没声音」。
-                        // 现在必须等 Video 行之后再看到 Audio 行（或确认整段没有 Audio）才退出；
-                        // 若视频行已出但迟迟没音频行，最多再等一会儿由外层 5 秒超时兜底。
-                        synchronized(sb) {
-                            val hasDur = sb.contains("Duration:")
-                            val hasVideo = sb.contains("Video: ")
-                            val hasAudio = sb.contains("Audio: ")
-                            if (hasDur && hasVideo && hasAudio) return@use
-                            if (hasDur && sb.contains("Stream #") && sb.contains("Stream #0:1")) return@use
+        var lastSummary = "无输出"
+        // 单次仍严格限时，避免上游挂住时卡死；但半截输出不能当完整信息使用。
+        // 以前超时后会把缺省值（时长 0、25fps）直接拿去播放：30fps 片源因此按 25fps
+        // 推进画面，声音按真实时钟走，几十秒内就会明显音画不同步，界面也显示 00:00。
+        // 现在超时只允许重试一次；正常拿到完整流信息会立即结束，不再白等满 5 秒。
+        for (attempt in 1..2) {
+            val startedAt = System.currentTimeMillis()
+            val p = ProcessBuilder(exe.absolutePath, "-hide_banner", "-nostdin", "-i", sourceUrl)
+                .redirectErrorStream(true).start()
+            val sb = StringBuilder()
+            val reader = Thread {
+                runCatching {
+                    p.inputStream.bufferedReader().use { r ->
+                        val buf = CharArray(4096)
+                        while (true) {
+                            val n = r.read(buf)
+                            if (n < 0) break
+                            synchronized(sb) { sb.append(buf, 0, n) }
                         }
                     }
                 }
-            }
-        }.apply { isDaemon = true; start() }
-        runCatching { p.waitFor(5, TimeUnit.SECONDS) }
-        runCatching { p.destroyForcibly() }
-        runCatching { reader.join(300) }
-        val text = synchronized(sb) { sb.toString() }
+            }.apply { isDaemon = true; name = "kxg-probe"; start() }
 
-        val duration = Regex("Duration: (\\d+):(\\d+):(\\d+\\.\\d+)").find(text)?.let { m ->
+            val deadline = startedAt + 5_000L
+            while (System.currentTimeMillis() < deadline) {
+                val snapshot = synchronized(sb) { sb.toString() }
+                val terminal = snapshot.contains(PROBE_TERMINAL)
+                if (terminal || parseProbeOutput(snapshot, terminal).complete) break
+                if (!p.isAlive) break
+                Thread.sleep(25)
+            }
+            if (p.isAlive) runCatching { p.destroyForcibly() }
+            runCatching { reader.join(300) }
+
+            val text = synchronized(sb) { sb.toString() }
+            val terminal = text.contains(PROBE_TERMINAL)
+            val parsed = parseProbeOutput(text, terminal)
+            val elapsedMs = System.currentTimeMillis() - startedAt
+            tracePlay(
+                "PROBE attempt=$attempt ms=$elapsedMs complete=${parsed.complete} terminal=$terminal " +
+                    "dur=${parsed.durationMs} fps=${parsed.fps} audio=${parsed.hasAudio} chars=${text.length}",
+            )
+            if (parsed.complete) {
+                val srcW = parsed.width!!
+                val srcH = parsed.height!!
+                val fps = parsed.fps!!
+                val duration = parsed.durationMs!!
+                applyOutputSize(srcW, srcH, fps)
+                val result = Info(srcW, srcH, fps, parsed.hasAudio, duration)
+                info = result
+                return result
+            }
+            lastSummary =
+                "时长=${parsed.durationMs ?: "缺失"} 帧率=${parsed.fps ?: "缺失"} " +
+                    "音轨=${if (parsed.hasAudio) "有" else "缺失"} 输出=${text.length}字"
+            if (attempt == 1) Thread.sleep(120)
+        }
+        error("片源信息读取不完整（$lastSummary），请重试")
+    }
+
+    private fun parseProbeOutput(text: String, terminal: Boolean): ProbeParsed {
+        val duration = Regex("Duration: (\\d+):(\\d+):(\\d+(?:\\.\\d+)?)").find(text)?.let { m ->
             val (h, mnt, s) = m.destructured
             (h.toLong() * 3600 + mnt.toLong() * 60) * 1000 + (s.toDouble() * 1000).toLong()
-        } ?: 0L
-
+        }?.takeIf { it > 0L }
         val videoLine = text.lineSequence().firstOrNull { it.contains("Video: ") }.orEmpty()
         val size = Regex("(\\d{2,5})x(\\d{2,5})").find(videoLine)?.let {
-            it.groupValues[1].toInt() to it.groupValues[2].toInt()
-        } ?: (1920 to 1080)
-        val fps = Regex("([\\d.]+) fps").find(videoLine)?.groupValues?.get(1)?.toDoubleOrNull() ?: 25.0
+            val w = it.groupValues[1].toInt()
+            val h = it.groupValues[2].toInt()
+            if (w >= 2 && h >= 2) w to h else null
+        }
+        val fps = (
+            Regex("([0-9]+(?:\\.[0-9]+)?) fps").find(videoLine)?.groupValues?.get(1)
+                ?: Regex("([0-9]+(?:\\.[0-9]+)?) tbr").find(videoLine)?.groupValues?.get(1)
+            )?.toDoubleOrNull()?.takeIf { it in 1.0..240.0 }
         val hasAudio = text.lineSequence().any { it.contains("Audio: ") }
-
-        val srcH = size.second.coerceAtLeast(2)
-        val srcW = size.first.coerceAtLeast(2)
-        applyOutputSize(srcW, srcH, fps)
-
-        val result = Info(srcW, srcH, fps.coerceIn(1.0, 60.0), hasAudio, duration)
-        info = result
-        return result
+        val complete = duration != null && size != null && fps != null && (hasAudio || terminal)
+        return ProbeParsed(
+            width = size?.first,
+            height = size?.second,
+            fps = fps,
+            hasAudio = hasAudio,
+            durationMs = duration,
+            complete = complete,
+        )
     }
 
     /** 普通播放保持旧口径；增强后直接按播放器舞台尺寸输出，避免 Skia 再放大把锐度抹软。 */
@@ -740,6 +780,7 @@ class VideoEngine(
         }
         tracePlay(
             "VIDEO seq=$seq src=${i.width}x${i.height} out=${plan.width}x${plan.height} " +
+                "fps=${i.fps} dur=${i.durationMs} audio=${i.hasAudio} " +
                 "enhance=$imageEnhancementEnabled mode=${plan.mode}",
         )
         return true

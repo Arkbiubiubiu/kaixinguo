@@ -3,7 +3,7 @@
 > **维护铁律**：每次改动软件（任何模块 / 参数 / 流程）都必须同步更新本树对应节点，并重跑 `docs/build_tech_tree.py` + `tools/check_tree.py` 并 scp `tech-tree.html` 到 `/srv/hgtv-update/`，保证这棵树永远等于最新、最准。**三处同步铁律：每一次更新/动作/修改/优化/发版后，本机工作区 ↔ GitHub（commit+push，HEAD==origin/main）↔ 服务器 /srv/hgtv-update（scp 后回读 sha256）必须是同一份。**
 
 > 基线：2026-12-19
-> PC 1.2.177 · Android 2.2.303（Pad/TV 同一套源码）· 服务端 8080(static/admin)/8082(api)/8081(dual)/9110/9118
+> PC 1.2.178 · Android 2.2.303（Pad/TV 同一套源码）· 服务端 8080(static/admin)/8082(api)/8081(dual)/9110/9118
 >
 > HTML 由 `docs/build_tech_tree.py` 生成；改完节点/边后运行它重新生成 `tech-tree.html`。
 > 修复顺序见 `docs/REMEDIATION_PLAN.md`，线上在运行看板「架构世界树 → 修复顺序」。
@@ -92,7 +92,7 @@
 | `P-HISTORY` | 历史页 | `LibraryScreens.kt` 的 `HistoryPage` | 本地/云端历史、筛选、管理、继续播 | `P-SHELL` | `D-HISTORY`, `D-ACCOUNT` |
 | `P-LIBRARY` | 追更/预约/我的 | `LibraryScreens.kt` 的 `FollowsPage`、`ReservePage`、`MinePage` | 追更提醒、预约、收藏/点赞入口、账号同步码 | `P-SHELL` | `D-ACCOUNT` |
 | `P-DETAIL` | 详情页 | `DetailScreen.kt` | 详情、选集、季、剧评、相关推荐、继续看 | `P-HOME` 等 | `D-DETAIL`, `D-PLAY` |
-| `P-PLAYER` | PC 播放器 | `Player.kt`, `VideoEngine.kt`, `SeamlessAudioBus.kt`, `PlaybackPrefetch.kt` | 起播、切集、清晰度、画面增强开关、倍速、队列、预取、看门狗、历史、弹幕、评论；1.2.171 起把舞台物理尺寸防抖传给引擎按窗口直出；1.2.176 历史/续播点自然播到片尾允许切一次下一集；1.2.177 下一集后台预热首帧/首段音频，片尾用持久共享声卡接管，失败自动回退 | `P-DETAIL`, `P-HISTORY` | `D-PLAY`, `D-HISTORY`, `D-SOCIAL`, `X-PC-ENGINE` |
+| `P-PLAYER` | PC 播放器 | `Player.kt`, `VideoEngine.kt`, `SeamlessAudioBus.kt`, `PlaybackPrefetch.kt` | 起播、切集、清晰度、画面增强开关、倍速、队列、预取、看门狗、历史、弹幕、评论；1.2.171 起把舞台物理尺寸防抖传给引擎按窗口直出；1.2.176 历史/续播点自然播到片尾允许切一次下一集；1.2.177 下一集后台预热首帧/首段音频，片尾用持久共享声卡接管，失败自动回退；1.2.178 探测只接受完整时长/帧率/画幅/音轨信息，半截结果重试或明确提示，不再误用 25fps/时长0 | `P-DETAIL`, `P-HISTORY` | `D-PLAY`, `D-HISTORY`, `D-SOCIAL`, `X-PC-ENGINE` |
 | `P-FEED` | PC 刷剧 | `FeedPlayerScreen.kt` 的 `FeedPlayerPage`，`Player.kt` 的 embedded 模式 | 整屏连播、换剧、预览不记历史 | `P-SHELL` | `D-CATALOG`, `D-PLAY` |
 | `P-LOGIN` | PC 登录/配对 | `PcLogin.kt`, `PcLoginScreen.kt` | 短信 MFA、账号 cookies、匹配码同步 | `P-SHELL`, `P-LIBRARY` | `D-ACCOUNT`, `C-API` |
 | `P-DONATE` | 打赏浮层 | `Donate.kt` | 展示打赏码，不接支付 SDK | `P-SHELL` | `C-UI`（码资源） |
@@ -142,7 +142,7 @@
 | ID | 节点 | 关键文件 | 职责 | 上游 | 下游 |
 |---|---|---|---|---|---|
 | `X-PC-STORE` | PC 本地库 | `PcStore.kt`, `PcHistoryStore.kt`, `PcNoticeStore.kt` | 设置（含画面增强开关）、账号、历史、追更通知、收藏/点赞/追更/预约、缓存统计 | `D-HISTORY`, `D-ACCOUNT`, `D-SETTINGS` | `%APPDATA%/KaixinguoPC` |
-| `X-PC-ENGINE` | PC 播放引擎 | `VideoEngine.kt` | 启动/控制 ffmpeg 进程、探测、seek、音量、倍速、暂停；接收舞台尺寸直出（最高长边 2560），非阻塞 GPU 预热/运行期失败或卡死自动回退 CPU，旧播放代不污染新队列 | `P-PLAYER` | `X-PC-ENHANCER`, 本机 `ffmpeg` |
+| `X-PC-ENGINE` | PC 播放引擎 | `VideoEngine.kt` | 启动/控制 ffmpeg 进程、探测、seek、音量、倍速、暂停；接收舞台尺寸直出（最高长边 2560），非阻塞 GPU 预热/运行期失败或卡死自动回退 CPU，旧播放代不污染新队列；1.2.178 probe 仍限时 5 秒防挂死，但完整拿到时长/帧率/画幅/音轨才接受，半截结果重试且记录诊断日志 | `P-PLAYER` | `X-PC-ENHANCER`, 本机 `ffmpeg` |
 | `X-PC-ENHANCER` | PC 画面增强 | `VideoEnhancer.kt`, `anime4k_chain_m.glsl` | GPU `libplacebo` EWA Lanczos sharp/anti-ringing/deband + Anime4K De-Ring/Clamp/Restore CNN M/Upscale CNN x2 M + CAS 0.8 + USM 0.3；有效帧率≤30.5 走 GPU，高倍速回退 CPU，>45fps 长边降到 1920；不改服务端码流与源片画风 | `X-PC-ENGINE` | 本机 `ffmpeg` / GPU |
 | `X-PC-PREFETCH` | PC 预取 | `PlaybackPrefetch.kt` | 预热下一集直链/头部/代理，最多按设置 N 集 | `P-PLAYER` | `C-API`, `C-PROXY` |
 | `X-PC-UPD` | PC 平台服务 | `Updater.kt`, `ClientLog.kt`, `Resolver.kt` | MSI 更新、日志上传、ffmpeg 路径解析 | `D-UPDATE`, `D-LOG` | `V-STATIC`, `V-SERVE` |
@@ -650,7 +650,7 @@ flowchart LR
 
 ## 9. 版本基线
 
-- PC：`1.2.177`（`build.gradle.kts` 的 `pcVersion`）
+- PC：`1.2.178`（`build.gradle.kts` 的 `pcVersion`）
 - Android：`2.2.303`（`android/pad/build.gradle.kts` 的 `versionCode=423`）
 - 服务端：`hgtv-update`（8080）、`dual-server`（8081）、`streamsrv`（9110）、`oroplay`（9118）
 - 公网：小请求走樱花 `dl.fabao.xin:44468`；转码大文件走 CF `tc.fabao.xin`；官网/看板 `hgtv.fabao.xin` / `kxg.fabao.xin`（frp-bar 自签已关、cpolar 已删）
@@ -675,7 +675,7 @@ flowchart LR
 | L1 | `P-HISTORY` | PC 历史页 | 本地/云端历史、筛选、管理、继续播。 |
 | L1 | `P-LIBRARY` | PC 追更/预约/我的 | 追更提醒、预约、收藏/点赞入口、账号同步码。 |
 | L1 | `P-DETAIL` | PC 详情页 | 详情、选集、季、剧评、相关推荐、继续看。 |
-| L1 | `P-PLAYER` | PC 播放器 | 起播、切集、清晰度、倍速、队列、预取、看门狗、历史、弹幕、评论。**独立全屏播放页(进入播放隐藏「刷剧」侧栏)**；顶栏=返回/剧名·集数/详情·选集；底部控制条 播放/倍速/清晰度/选集/音量/全屏；Esc 退出播放。2026-12-19（1.2.171）：清晰度菜单可实时开关 GPU 画面增强，舞台尺寸防抖后传给引擎按最终显示尺寸直出；暂停时只记状态，恢复/起播生效。2026-12-22（1.2.176）：历史/续播点自然播到片尾时允许自动切一次下一集，后续集仍从 0 秒开始并保留 3 秒防连续跳集保护。2026-12-23（1.2.177）：下一集后台预热 probe/视频首帧/音频首段，片尾通过持久共享声卡直接接管，旧集尾部排空后无静音空洞接新集；预热失败/格式变化自动回退单集流程。 |
+| L1 | `P-PLAYER` | PC 播放器 | 起播、切集、清晰度、倍速、队列、预取、看门狗、历史、弹幕、评论。**独立全屏播放页(进入播放隐藏「刷剧」侧栏)**；顶栏=返回/剧名·集数/详情·选集；底部控制条 播放/倍速/清晰度/选集/音量/全屏；Esc 退出播放。2026-12-19（1.2.171）：清晰度菜单可实时开关 GPU 画面增强，舞台尺寸防抖后传给引擎按最终显示尺寸直出；暂停时只记状态，恢复/起播生效。2026-12-22（1.2.176）：历史/续播点自然播到片尾时允许自动切一次下一集，后续集仍从 0 秒开始并保留 3 秒防连续跳集保护。2026-12-23（1.2.177）：下一集后台预热 probe/视频首帧/音频首段，片尾通过持久共享声卡直接接管，旧集尾部排空后无静音空洞接新集；预热失败/格式变化自动回退单集流程。2026-12-25（1.2.178）：片源探测拒绝半截输出；完整拿到时长、帧率、音轨才起播，不完整自动重试一次，仍失败则明确提示重试，不再用 25fps/时长0 缺省值造成音画不同步和 00:00。 |
 | L1 | `P-FEED` | PC 刷剧 | 整屏连播、换剧、预览不记历史；**后 5 部第一集真实流预取（warmFeed），进页即预拉下一页**。 |
 | L1 | `P-LOGIN` | PC 登录/配对 | 短信 MFA、账号 cookies、匹配码同步。 |
 | L1 | `P-DONATE` | PC 打赏浮层 | 展示打赏码，不接支付 SDK。 |
@@ -705,7 +705,7 @@ flowchart LR
 | L3 | `C-STATE` | 全局契约 | loggedIn、cookies、maxHeight、playBases、historyBase、设备身份、历史接口。 |
 | L3 | `C-UI` | 主题 / 组件 | 颜色、字体、卡片、按钮、焦点、布局口径。 |
 | L4 | `X-PC-STORE` | PC 本地库 | 设置（含画面增强开关）、账号、历史、收藏/点赞/追更/预约、缓存统计。 |
-| L4 | `X-PC-ENGINE` | PC 播放引擎 | 启动/控制 ffmpeg 进程、探测、seek、音量、倍速、暂停。2026-12-18：原 rawvideo 管道 1080 只 11 帧/秒→卡（1.2.165 事故）→ 改 MJPEG 压缩帧管道 + 输出上限 720→1080（1.2.167）。2026-12-19（1.2.171）：接收播放器舞台尺寸，按最终显示尺寸直出（最高长边 2560）；GPU 计划由 X-PC-ENHANCER 生成，探测不阻塞起播，运行期失败/首帧超时/2 秒不吐帧自动回退 CPU，旧播放代不污染新队列。 |
+| L4 | `X-PC-ENGINE` | PC 播放引擎 | 启动/控制 ffmpeg 进程、探测、seek、音量、倍速、暂停。2026-12-18：原 rawvideo 管道 1080 只 11 帧/秒→卡（1.2.165 事故）→ 改 MJPEG 压缩帧管道 + 输出上限 720→1080（1.2.167）。2026-12-19（1.2.171）：接收播放器舞台尺寸，按最终显示尺寸直出（最高长边 2560）；GPU 计划由 X-PC-ENHANCER 生成，探测不阻塞起播，运行期失败/首帧超时/2 秒不吐帧自动回退 CPU，旧播放代不污染新队列。2026-12-25（1.2.178）：probe 仍严格限时 5 秒防止挂死，但只在时长/帧率/画幅/音轨均完整时接受；半截结果丢弃并重试，日志记录每次探测耗时与结果，彻底移除 25fps、时长 0、无音轨默认值。 |
 | L4 | `X-PC-ENHANCER` | PC 画面增强 | 按窗口物理尺寸生成增强帧，优先 GPU：libplacebo EWA Lanczos sharp + anti-ringing + deband，叠加 Anime4K v4 De-Ring/Clamp/Restore CNN M / v3.2 Upscale CNN x2 M，再做亮度 CAS 0.8 与轻量 USM 0.3；GPU 仅用于有效帧率≤30.5，高倍速回退 CPU 直出，>45fps 将长边预算降到 1920。后台预热、失败作废缓存并回退；不修改服务端码流，也不承诺恢复原片不存在的细节或改变画风。 |
 | L4 | `X-PC-PREFETCH` | PC 预取 | 预热下一集直链/头部/代理，最多按设置 N 集；**刷剧 warmFeed 预载其他剧第一集**。 |
 | L4 | `X-PC-UPD` | PC 平台服务 | MSI 更新、日志上传、ffmpeg 路径解析。 |
