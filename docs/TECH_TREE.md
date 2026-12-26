@@ -3,7 +3,7 @@
 > **维护铁律**：每次改动软件（任何模块 / 参数 / 流程）都必须同步更新本树对应节点，并重跑 `docs/build_tech_tree.py` + `tools/check_tree.py` 并 scp `tech-tree.html` 到 `/srv/hgtv-update/`，保证这棵树永远等于最新、最准。**三处同步铁律：每一次更新/动作/修改/优化/发版后，本机工作区 ↔ GitHub（commit+push，HEAD==origin/main）↔ 服务器 /srv/hgtv-update（scp 后回读 sha256）必须是同一份。**
 
 > 基线：2026-12-19
-> PC 1.2.178 · Android 2.2.303（Pad/TV 同一套源码）· 服务端 8080(static/admin)/8082(api)/8081(dual)/9110/9118
+> PC 1.2.179 · Android 2.2.303（Pad/TV 同一套源码）· 服务端 8080(static/admin)/8082(api)/8081(dual)/9110/9118
 >
 > HTML 由 `docs/build_tech_tree.py` 生成；改完节点/边后运行它重新生成 `tech-tree.html`。
 > 修复顺序见 `docs/REMEDIATION_PLAN.md`，线上在运行看板「架构世界树 → 修复顺序」。
@@ -650,7 +650,7 @@ flowchart LR
 
 ## 9. 版本基线
 
-- PC：`1.2.178`（`build.gradle.kts` 的 `pcVersion`）
+- PC：`1.2.179`（`build.gradle.kts` 的 `pcVersion`）
 - Android：`2.2.303`（`android/pad/build.gradle.kts` 的 `versionCode=423`）
 - 服务端：`hgtv-update`（8080）、`dual-server`（8081）、`streamsrv`（9110）、`oroplay`（9118）
 - 公网：小请求走樱花 `dl.fabao.xin:44468`；转码大文件走 CF `tc.fabao.xin`；官网/看板 `hgtv.fabao.xin` / `kxg.fabao.xin`（frp-bar 自签已关、cpolar 已删）
@@ -754,7 +754,7 @@ flowchart LR
 | L3 | `C-PASSPORT` | Passport 登录协议(单源) | shared PassportClient：短信/MFA/passport 协议/错误码(如 1003 设备不符)。 |
 | L3 | `C-UPDCORE` | 更新清单核心(单源) | shared UpdateManifest：一份 manifest schema(packages+abis) 供两端解析。 |
 | L3 | `C-PARITY` | 双副本一致性守门 | tools/check_api_parity.py：两份 Api.kt(阈值340)/Playback.kt(阈值20)/sign 忽略空白 diff，超阈值报红；建议收紧+白名单(LocalResolverProvider/MULTI_URL/日志级别)。 |
-| L4 | `X-PC-WINDOW` | PC 窗口/DPI/单实例/生命周期 | 原生标题栏 DWM 染色；单实例 app.lock(抢不到退出)；Density 固定 1f；竖屏/小窗/真全屏由 UiMode 改窗口几何；最小化→AppLifecycle 暂停、回前台不续播。 |
+| L4 | `X-PC-WINDOW` | PC 窗口/DPI/单实例/生命周期 | 原生标题栏 DWM 染色；单实例 app.lock(抢不到退出)；Density 固定 1f；竖屏/小窗/真全屏由 UiMode 改窗口几何；最小化→AppLifecycle 暂停、回前台不续播。PC 1.2.179：点 ✕ 不退出，直接最小化窗口并驻留右下角系统托盘；单击托盘图标还原窗口，右键菜单可打开或退出。 |
 | L4 | `X-PC-CACHE` | PC 封面缓存/清理 | 封面内存 LRU + 磁盘 %APPDATA%/KaixinguoPC/covers；启动后台 autoClean(30天/3000张)，设置页可清；RemoteImage 占位/回退，HEIC 经 ffmpeg 转 PNG。 |
 | L4 | `X-PC-LOG` | PC 日志落盘/回传 | Log.sink→println+DiagLog 落 app.log(>5MB 滚动)；ClientLog 每 10 分钟增量(≤256KB/次、失败静默)到 /api/clientlog，标准证书校验。 |
 | L4 | `X-PC-RESOLVER` | PC 本机取流服务 | 随包 streamsrv.exe 只监听 127.0.0.1:38120；注册匿名设备取直链后作废；启动最多等 4s health；用户自填取流地址时不启动。 |

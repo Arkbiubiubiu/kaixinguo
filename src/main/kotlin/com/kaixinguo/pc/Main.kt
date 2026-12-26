@@ -262,6 +262,44 @@ internal object SingleInstance {
     var lock: java.nio.channels.FileLock? = null
 }
 
+/** 托盘进出时的 Win32 窗口显示控制：让点 ✕ 后任务栏也不留图标。 */
+internal object TrayWindowHider {
+    private const val GWL_EXSTYLE = -20
+    private const val WS_EX_APPWINDOW = 0x00040000
+    private const val WS_EX_TOOLWINDOW = 0x00000080
+    private const val SW_HIDE = 0
+    private const val SW_SHOW = 5
+
+    private fun hwnd(frame: java.awt.Frame): com.sun.jna.platform.win32.WinDef.HWND =
+        com.sun.jna.platform.win32.WinDef.HWND(com.sun.jna.Native.getWindowPointer(frame))
+
+    fun hideToTray(frame: java.awt.Frame) {
+        runCatching {
+            val u = com.sun.jna.platform.win32.User32.INSTANCE
+            val h = hwnd(frame)
+            val ex = u.GetWindowLong(h, GWL_EXSTYLE)
+            val newEx = (ex and WS_EX_APPWINDOW.inv()) or WS_EX_TOOLWINDOW
+            u.SetWindowLong(h, GWL_EXSTYLE, newEx)
+            u.ShowWindow(h, SW_HIDE)
+            u.SetWindowPos(h, com.sun.jna.platform.win32.WinDef.HWND(com.sun.jna.Pointer.NULL), 0, 0, 0, 0, 0x0001 or 0x0002 or 0x0004 or 0x0020)
+        }.onFailure { Log.e("Window", "hideToTray 失败: ${it.message}") }
+    }
+
+    fun showFromTray(frame: java.awt.Frame) {
+        runCatching {
+            val u = com.sun.jna.platform.win32.User32.INSTANCE
+            val h = hwnd(frame)
+            val ex = u.GetWindowLong(h, GWL_EXSTYLE)
+            val newEx = (ex and WS_EX_TOOLWINDOW.inv()) or WS_EX_APPWINDOW
+            u.SetWindowLong(h, GWL_EXSTYLE, newEx)
+            u.SetWindowPos(h, com.sun.jna.platform.win32.WinDef.HWND(com.sun.jna.Pointer.NULL), 0, 0, 0, 0, 0x0001 or 0x0002 or 0x0004 or 0x0020)
+            u.ShowWindow(h, SW_SHOW)
+        }.onFailure { Log.e("Window", "showFromTray 失败: ${it.message}") }
+        frame.extendedState = java.awt.Frame.NORMAL
+        frame.toFront()
+    }
+}
+
 fun main() = application {
     // 单实例：再双击一次图标不该开第二个窗口（两个实例的登录态/设置会互相覆盖）
     runCatching {
@@ -299,9 +337,16 @@ fun main() = application {
         }
     }.apply { isDaemon = true; name = "cache-clean" }.start()
     val state = rememberWindowState(width = 1440.dp, height = 900.dp)
+    var mainFrame by remember { mutableStateOf<java.awt.Frame?>(null) }
     // 无边框（旧版 decorations:false 同语义）：系统白条不画，自绘窗口钮+拖拽区
     Window(
-        onCloseRequest = ::exitApplication,
+        // 点 ✕ 不退出：从任务栏隐藏窗口并驻留右下角托盘；点「—」才是任务栏最小化。
+        onCloseRequest = {
+            mainFrame?.let { f ->
+                TrayWindowHider.hideToTray(f)
+                AppLifecycle.inBackground.value = true
+            }
+        },
         title = "",
         state = state,
         // 原生标题栏：标题留空 + 染成应用底色，看起来和内容一体；贴靠/最大化全是系统行为
@@ -309,7 +354,55 @@ fun main() = application {
         transparent = false,
         icon = brandBitmap?.let { BitmapPainter(it) },
     ) {
-        val awt = java.awt.Window.getWindows().filterIsInstance<java.awt.Frame>().firstOrNull()
+        val awt = window
+        LaunchedEffect(awt) { mainFrame = awt }
+        // 系统托盘：点 ✕ 后右下角仍有开心果图标；左键还原窗口，右键可打开或退出。
+        val exitApp: () -> Unit = { exitApplication() }
+        androidx.compose.runtime.DisposableEffect(awt, exitApp) {
+            var trayIcon: java.awt.TrayIcon? = null
+            if (java.awt.SystemTray.isSupported()) {
+                runCatching {
+                    val menu = java.awt.PopupMenu()
+                    menu.add(java.awt.MenuItem("打开开心果").apply {
+                        addActionListener {
+                            TrayWindowHider.showFromTray(awt)
+                            awt.extendedState = java.awt.Frame.NORMAL
+                            AppLifecycle.inBackground.value = false
+                        }
+                    })
+                    menu.addSeparator()
+                    menu.add(java.awt.MenuItem("退出开心果").apply {
+                        addActionListener { exitApp() }
+                    })
+                    val iconStream = object {}.javaClass.getResourceAsStream("/brand.png")
+                    val image: java.awt.Image? = iconStream?.use { javax.imageio.ImageIO.read(it) }
+                    if (image != null) {
+                        val ti = java.awt.TrayIcon(image, "开心果", menu).apply {
+                            isImageAutoSize = true
+                            addMouseListener(object : java.awt.event.MouseAdapter() {
+                                override fun mouseClicked(e: java.awt.event.MouseEvent?) {
+                                    // 左键单击还原窗口；右键由 PopupMenu 自己处理
+                                    if (e != null && javax.swing.SwingUtilities.isLeftMouseButton(e) && e.clickCount == 1) {
+                                        TrayWindowHider.showFromTray(awt)
+                                        awt.extendedState = java.awt.Frame.NORMAL
+                                        AppLifecycle.inBackground.value = false
+                                    }
+                                }
+                            })
+                            // 双击兜底
+                            addActionListener {
+                                TrayWindowHider.showFromTray(awt)
+                                awt.extendedState = java.awt.Frame.NORMAL
+                                AppLifecycle.inBackground.value = false
+                            }
+                        }
+                        java.awt.SystemTray.getSystemTray().add(ti)
+                        trayIcon = ti
+                    }
+                }.onFailure { Log.e("Window", "托盘图标创建失败: ${it.message}") }
+            }
+            onDispose { trayIcon?.let { java.awt.SystemTray.getSystemTray().remove(it) } }
+        }
         androidx.compose.runtime.LaunchedEffect(awt, Palette.isDark.value) {
             // DWM 在窗口上屏/激活时会重刷标题栏，单次设置可能被盖回黑色；
             // 启动阶段多刷几次，并在窗口激活/状态变化时补刷
