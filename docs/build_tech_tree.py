@@ -125,7 +125,7 @@ N = [
     dict(id="C-UPDCORE", layer="L3", name="更新清单核心(单源)", summary="shared UpdateManifest：一份 manifest schema(packages+abis) 供两端解析。", files=["shared/src/main/kotlin/com/hongguotv/pad/UpdateManifest.kt"]),
     dict(id="C-PARITY", layer="L3", name="双副本一致性守门", summary="tools/check_api_parity.py：两份 Api.kt(阈值340)/Playback.kt(阈值20)/sign 忽略空白 diff，超阈值报红；建议收紧+白名单(LocalResolverProvider/MULTI_URL/日志级别)。", files=["tools/check_api_parity.py"]),
     # -- L4 PC 平台补 --
-    dict(id="X-PC-WINDOW", layer="L4", name="PC 窗口/DPI/单实例/生命周期", summary="原生标题栏 DWM 染色；单实例 app.lock(抢不到退出)；Density 固定 1f；竖屏/小窗/真全屏由 UiMode 改窗口几何；最小化→AppLifecycle 暂停、回前台不续播。PC 1.2.179：点 ✕ 不退出，直接最小化窗口并驻留右下角系统托盘；单击托盘图标还原窗口，右键菜单可打开或退出。", files=["Main.kt Window", "AppLifecycle.kt:11"]),
+    dict(id="X-PC-WINDOW", layer="L4", name="PC 窗口/DPI/单实例/生命周期", summary="原生标题栏 DWM 染色；单实例 app.lock(抢不到退出)；Density 固定 1f；竖屏/小窗/真全屏由 UiMode 改窗口几何；最小化→AppLifecycle 暂停、回前台不续播。PC 1.2.179/1.2.180：点 ✕ 不退出，隐藏窗口并驻留右下角系统托盘（任务栏不显示）；单击托盘图标还原窗口，右键用 Swing 中文菜单（微软雅黑）打开或退出，避免 AWT 菜单乱码。", files=["Main.kt Window", "Main.kt TrayWindowHider", "AppLifecycle.kt:11"]),
     dict(id="X-PC-CACHE", layer="L4", name="PC 封面缓存/清理", summary="封面内存 LRU + 磁盘 %APPDATA%/KaixinguoPC/covers；启动后台 autoClean(30天/3000张)，设置页可清；RemoteImage 占位/回退，HEIC 经 ffmpeg 转 PNG。", files=["Image.kt:39 Covers", "Image.kt:60 autoClean"]),
     dict(id="X-PC-LOG", layer="L4", name="PC 日志落盘/回传", summary="Log.sink→println+DiagLog 落 app.log(>5MB 滚动)；ClientLog 每 10 分钟增量(≤256KB/次、失败静默)到 /api/clientlog，标准证书校验。", files=["Main.kt:694 DiagLog", "ClientLog.kt:18 start"]),
     dict(id="X-PC-RESOLVER", layer="L4", name="PC 本机取流服务", summary="随包 streamsrv.exe 只监听 127.0.0.1:38120；注册匿名设备取直链后作废；启动最多等 4s health；用户自填取流地址时不启动。", files=["Resolver.kt:16 Resolver"]),
@@ -710,7 +710,7 @@ aside{width:310px;flex:0 0 auto;border-right:1px solid var(--line);display:flex;
   <div class="brand"><b>开心果 · 架构世界树</b><span>改前查上下游 · 改后同步这棵树</span></div>
   <input id="q" placeholder="搜索节点 / ID / 文件…  （按 / 聚焦）">
   <div class="tabs"><button id="tabExplore" class="on">探索</button><button id="tabBoard">全景</button><button id="tabReview">评审</button><button id="tabRefactor">合并/拆分</button><button id="tabPlan">修复顺序</button></div>
-  <div class="meta"><span><b id="nCount">0</b> 节点</span><span><b id="eCount">0</b> 条边</span><span><b>PC 1.2.179</b> / <b>Android 2.2.303</b></span></div>
+  <div class="meta"><span><b id="nCount">0</b> 节点</span><span><b id="eCount">0</b> 条边</span><span><b>PC 1.2.180</b> / <b>Android 2.2.303</b></span></div>
 </header>
 <main>
   <aside>

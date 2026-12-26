@@ -360,29 +360,58 @@ fun main() = application {
         val exitApp: () -> Unit = { exitApplication() }
         androidx.compose.runtime.DisposableEffect(awt, exitApp) {
             var trayIcon: java.awt.TrayIcon? = null
+            var anchorWin: javax.swing.JWindow? = null
             if (java.awt.SystemTray.isSupported()) {
                 runCatching {
-                    val menu = java.awt.PopupMenu()
-                    menu.add(java.awt.MenuItem("打开开心果").apply {
-                        addActionListener {
+                    // 用 Swing 菜单（自带中文字体渲染），不用 AWT 原生菜单：
+                    // AWT 菜单在部分 Windows 中文区域设置下会按错误编码解码，显示成乱码。
+                    val font = java.awt.Font("Microsoft YaHei", java.awt.Font.PLAIN, 14)
+                    val menu = javax.swing.JPopupMenu().apply {
+                        border = javax.swing.BorderFactory.createLineBorder(java.awt.Color(0x44, 0x44, 0x44))
+                        background = java.awt.Color(0x1E, 0x18, 0x1D)
+                    }
+                    fun menuItem(text: String, onClick: () -> Unit) {
+                        val item = javax.swing.JMenuItem(text).apply {
+                            this.font = font
+                            foreground = java.awt.Color.WHITE
+                            background = java.awt.Color(0x1E, 0x18, 0x1D)
+                            isOpaque = true
+                            border = javax.swing.BorderFactory.createEmptyBorder(8, 18, 8, 18)
+                        }
+                        item.addActionListener { onClick() }
+                        menu.add(item)
+                    }
+                    // 0×0 锚点窗口：JPopupMenu 需要父窗口来正确定位
+                    val anchor = javax.swing.JWindow().apply {
+                        size = java.awt.Dimension(0, 0)
+                        isAlwaysOnTop = true
+                    }
+                    anchorWin = anchor
+                    menuItem("打开开心果") {
                             TrayWindowHider.showFromTray(awt)
                             awt.extendedState = java.awt.Frame.NORMAL
                             AppLifecycle.inBackground.value = false
-                        }
-                    })
+                    }
                     menu.addSeparator()
-                    menu.add(java.awt.MenuItem("退出开心果").apply {
-                        addActionListener { exitApp() }
-                    })
+                    menuItem("退出开心果") { exitApp() }
                     val iconStream = object {}.javaClass.getResourceAsStream("/brand.png")
                     val image: java.awt.Image? = iconStream?.use { javax.imageio.ImageIO.read(it) }
                     if (image != null) {
-                        val ti = java.awt.TrayIcon(image, "开心果", menu).apply {
+                        val ti = java.awt.TrayIcon(image, "开心果").apply {
                             isImageAutoSize = true
                             addMouseListener(object : java.awt.event.MouseAdapter() {
                                 override fun mouseClicked(e: java.awt.event.MouseEvent?) {
-                                    // 左键单击还原窗口；右键由 PopupMenu 自己处理
-                                    if (e != null && javax.swing.SwingUtilities.isLeftMouseButton(e) && e.clickCount == 1) {
+                                    if (e == null) return
+                                    if (e.isPopupTrigger || javax.swing.SwingUtilities.isRightMouseButton(e)) {
+                                        // 右键菜单按鼠标在屏幕上的位置弹出，显示在鼠标左上方避免超出屏幕底部
+                                        val p = java.awt.MouseInfo.getPointerInfo()?.location
+                                            ?: java.awt.Point(e.xOnScreen, e.yOnScreen)
+                                        anchor.setLocation(p.x - 170, p.y - 95)
+                                        anchor.isVisible = true
+                                        menu.show(anchor, 0, 0)
+                                        return
+                                    }
+                                    if (javax.swing.SwingUtilities.isLeftMouseButton(e) && e.clickCount == 1) {
                                         TrayWindowHider.showFromTray(awt)
                                         awt.extendedState = java.awt.Frame.NORMAL
                                         AppLifecycle.inBackground.value = false
@@ -401,7 +430,10 @@ fun main() = application {
                     }
                 }.onFailure { Log.e("Window", "托盘图标创建失败: ${it.message}") }
             }
-            onDispose { trayIcon?.let { java.awt.SystemTray.getSystemTray().remove(it) } }
+            onDispose {
+                trayIcon?.let { java.awt.SystemTray.getSystemTray().remove(it) }
+                anchorWin?.let { runCatching { it.dispose() } }
+            }
         }
         androidx.compose.runtime.LaunchedEffect(awt, Palette.isDark.value) {
             // DWM 在窗口上屏/激活时会重刷标题栏，单次设置可能被盖回黑色；
