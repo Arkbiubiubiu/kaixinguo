@@ -146,6 +146,10 @@ object PcStore : AccountState {
         get() = str("account_source")
         set(v) = put("account_source", v)
 
+    override var syncPairCode: String
+        get() = str("sync_pair_code")
+        set(v) = put("sync_pair_code", v.trim())
+
     /** 本机已生成/共享的 6 位匹配码（「我的」页在其它设备上同步用；持久化到 prefs）。 */
     var loginPairCode: String
         get() = str("login_pair_code")
@@ -321,25 +325,8 @@ object PcStore : AccountState {
 
     // ---------------- 追更更新提醒（旧版 follow_service 同口径，本地基线比对） ----------------
 
-    // ---------------- 追更通知（实现见 PcNoticeStore.kt） ----------------
 
     /** 已读状态的通知列表（新→旧）。字段：id/seriesId/title/detail/at/read */
-    fun followNotices(): List<JSONObject> = PcNoticeStore.followNotices()
-
-    fun unreadNoticeCount(): Int = PcNoticeStore.unreadNoticeCount()
-
-    /** 一轮更新检查：服务端集数 > 基线 → 落通知；首次见到的只记基线。返回新增数。 */
-    fun checkFollowUpdates(): Int = PcNoticeStore.checkFollowUpdates()
-
-    /** 追更时立刻把基线记成当前集数（避免「刚追完就报更新」）。 */
-    fun seedFollowBaseline(seriesId: String, episodeCount: Int) =
-        PcNoticeStore.seedFollowBaseline(seriesId, episodeCount)
-
-    fun markNoticeRead(id: Long) = PcNoticeStore.markNoticeRead(id)
-
-    fun markAllNoticesRead() = PcNoticeStore.markAllNoticesRead()
-
-    fun clearNotices() = PcNoticeStore.clearNotices()
 
 
     /** 「开箱即用」新手提示是否已经看过（只弹一次，别每次冷启动都挡首屏） */
@@ -447,7 +434,6 @@ object PcStore : AccountState {
         }
         ks.forEach { props.remove(it) }
         save()
-        runCatching { PcNoticeStore.clearNotices() }
         runCatching { PageMemo.clearAccountScoped() }
         runCatching { com.hongguotv.pad.DetailCache.clear() }
         runCatching { com.hongguotv.pad.Api.clearListCache() }
@@ -461,9 +447,18 @@ object PcStore : AccountState {
         accountSource = ""
         accountSyncedAt = 0L
         loginPairCode = ""
+        syncPairCode = ""
         clearAccountScopedData()
     }
 
+
+    /** 明确把本地收藏镜像设为 on/off（不翻转，避免和云端状态不一致）。 */
+    fun setLocal(key: String, seriesId: String, on: Boolean): Boolean {
+        val set = readSet(key)
+        val changed = if (on) set.add(seriesId) else set.remove(seriesId)
+        if (changed) put(key, set.joinToString("\u0001"))
+        return on
+    }
 
     fun toggle(key: String, seriesId: String): Boolean {
         val set = readSet(key)

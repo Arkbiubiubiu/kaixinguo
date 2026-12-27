@@ -83,7 +83,7 @@ object UiMemo {
     val historyList = LazyListState(0, 0)
     val reserveGrid = LazyGridState(0, 0)
     val shelfGrid = LazyGridState(0, 0)
-    val followList = LazyListState(0, 0)
+    val reserveList = LazyListState(0, 0)
     val settingsList = LazyListState(0, 0)
     val calTabList = LazyListState(0, 0)
     val settingsScroll = ScrollState(0)
@@ -110,9 +110,7 @@ object UiMemo {
     var recordsFilter: Int = 0
     var recordsSearch: String = ""
 
-    // 追更 / 预约：只保留 tab 与搜索词
-    var followTab: Int = 0
-    var followQuery: String = ""
+    // 预约：只保留 tab 与搜索词
     var reserveTab: Int = 0
     var reserveQuery: String = ""
 
@@ -129,7 +127,7 @@ object UiMemo {
         homeTabName = ""; homeHeroId = ""
         newTab = 0; newGender = 0; calSelected = ""
         recordsFilter = 0; recordsSearch = ""
-        followTab = 0; followQuery = ""; reserveTab = 0; reserveQuery = ""
+        reserveTab = 0; reserveQuery = ""
         detailTabSeries = ""; detailTab = 0
         creatorId = ""
     }

@@ -16,6 +16,7 @@ interface AccountState {
     var accountUid: String
     var accountSyncedAt: Long
     var accountSource: String
+    var syncPairCode: String get() = ""; set(value) {}
 
     /** 签名服务地址（空 = 未配置）。 */
     var signUrl: String

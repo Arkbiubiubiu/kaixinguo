@@ -95,28 +95,11 @@ fun RecordsScreen(
     onOpen: (String) -> Unit,
     onPlay: (seriesId: String, index: Int, startMs: Long) -> Unit,
 ) {
-    // 从详情/播放返回时保持原来的页签：以前回收藏列表就跳回「历史」
-    var tab by remember { mutableStateOf(UiMemo.recordsTab.takeIf { it >= 0 } ?: initialTab) }  // 0 历史 1 收藏 2 点赞
-    // 筛选也存 UiMemo：以前返回就跳回「全部」，用户刚筛过的列表白筛了
-    var filter by remember { mutableStateOf(UiMemo.recordsFilter) }        // 0 全部 1 未看完 2 已看完
+    // 独立「历史」页（点赞、追更已取消；收藏为左侧独立入口）
+    var filter by remember { mutableStateOf(UiMemo.recordsFilter) }
 
     Column(Modifier.fillMaxSize()) {
-        // 标题 + 三 tab（原版标题固定「历史」）
-        Row(
-            Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 18.dp, bottom = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            // 与 PC 一致不显示页面大标题，只留三 tab
-            listOf("历史", "收藏", "点赞").forEachIndexed { i, label ->
-                TvChip(label, selected = tab == i) { tab = i; UiMemo.recordsTab = i }
-            }
-        }
-        when (tab) {
-            0 -> HistoryTab(filter, setFilter = { filter = it; UiMemo.recordsFilter = it }, onPlay = onPlay, onOpen = onOpen)
-            1 -> ShelfTab(Store.KEY_FAVORITE, onOpen)
-            else -> ShelfTab(Store.KEY_LIKE, onOpen)
-        }
+        HistoryTab(filter, setFilter = { filter = it; UiMemo.recordsFilter = it }, onPlay = onPlay, onOpen = onOpen)
     }
 }
 
@@ -477,71 +460,42 @@ internal fun cardFromHistory(row: JSONObject): SeriesCard? {
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @Composable
-internal fun ShelfTab(key: String, onOpen: (String) -> Unit) {
-    // 卡片只属于本次进入页面；返回位置由 UiMemo.shelfGrid 保留。
-    val cards = remember(key) { mutableStateListOf<SeriesCard>() }
+fun FavoriteScreen(onOpen: (String) -> Unit, onLogin: () -> Unit = {}) {
+    val cards = remember { mutableStateListOf<SeriesCard>() }
     val requestGeneration = remember { AtomicLong(0L) }
-    var loading by remember(key) { mutableStateOf(true) }
-    var syncing by remember(key) { mutableStateOf(false) }
-    var reload by remember(key) { mutableStateOf(0) }
-    var cloudFailed by remember(key) { mutableStateOf(false) }
-    var partialError by remember(key) { mutableStateOf(false) }
+    var loading by remember { mutableStateOf(true) }
+    var syncing by remember { mutableStateOf(false) }
+    var reload by remember { mutableStateOf(0) }
+    var cloudFailed by remember { mutableStateOf(false) }
+    var managing by remember { mutableStateOf(false) }
+    var picked by remember { mutableStateOf(setOf<String>()) }
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
 
-    LaunchedEffect(key, reload) {
+    LaunchedEffect(reload) {
         val generation = requestGeneration.incrementAndGet()
         syncing = true
         loading = true
         cards.clear()
         cloudFailed = false
-        partialError = false
+        picked = emptySet()
+        managing = false
         try {
-            val cloudFavorite = key == Store.KEY_FAVORITE && Store.loggedIn
-            val idsResult = if (cloudFavorite) {
-                try {
-                    Result.success(runInterruptible(Dispatchers.IO) { Api.cloudShelfIds() })
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Throwable) {
-                    Result.failure(e)
-                }
-            } else {
-                Result.success(Store.ids(key).distinct())
+            if (!Store.loggedIn) {
+                loading = false
+                syncing = false
+                return@LaunchedEffect
+            }
+            withContext(Dispatchers.IO) { runCatching { Api.refreshPairState() } }
+            val fresh = runInterruptible(Dispatchers.IO) {
+                runCatching { Api.cloudShelf() }.getOrNull()
             }
             if (requestGeneration.get() != generation) return@LaunchedEffect
-            val ids = idsResult.getOrNull()
-            if (ids == null) {
+            if (fresh == null) {
                 cloudFailed = true
             } else {
-                var failedCount = 0
-                for (chunk in ids.chunked(4)) {
-                    val batch = coroutineScope {
-                        chunk.map { id ->
-                            async {
-                                try {
-                                    runInterruptible(Dispatchers.IO) {
-                                        Api.fetchSeriesDetailFresh(id)?.let(Api::cardOfDetail)
-                                    }
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (_: Throwable) {
-                                    null
-                                }
-                            }
-                        }.awaitAll()
-                    }
-                    if (requestGeneration.get() != generation) return@LaunchedEffect
-                    batch.forEach { card ->
-                        if (card != null) cards.add(card) else failedCount++
-                    }
-                    if (failedCount > 0) partialError = true
-                    if (cards.isNotEmpty()) loading = false
-                }
-                if (cards.isEmpty() && failedCount > 0) cloudFailed = true
-                if (cloudFavorite && failedCount == 0 &&
-                    requestGeneration.get() == generation
-                ) {
-                    Store.replaceCards(Store.KEY_FAVORITE, cards.toList())
-                }
+                cards.addAll(fresh)
+                Store.replaceCards(Store.KEY_FAVORITE, fresh)
             }
         } finally {
             if (requestGeneration.get() == generation) {
@@ -552,79 +506,83 @@ internal fun ShelfTab(key: String, onOpen: (String) -> Unit) {
     }
 
     fun restart() {
-        if (loading || syncing) return
+        if (loading || syncing || busy) return
         requestGeneration.incrementAndGet()
-        loading = true
-        cards.clear()
         reload++
     }
 
     Column(Modifier.fillMaxSize()) {
-        if (partialError && cards.isNotEmpty()) {
-            Row(
-                Modifier.fillMaxWidth().padding(end = 24.dp, bottom = 8.dp),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("部分剧集信息没取到最新版本", color = Warm, fontSize = 14.sp)
-                Spacer(Modifier.width(10.dp))
-                OutlinePill("重试", enabled = !loading && !syncing) { restart() }
+        Row(
+            Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 18.dp, bottom = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("收藏", color = TextMain, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(end = 6.dp))
+            Spacer(Modifier.weight(1f))
+            if (!managing && cards.isNotEmpty() && Store.loggedIn) {
+                OutlinePill("管理", enabled = !loading && !syncing) { managing = true; picked = emptySet() }
             }
-        }
-        if (key == Store.KEY_FAVORITE) {
-            // 原版：右上「刷新云端（N）」
-            Row(
-                Modifier.fillMaxWidth().padding(end = 24.dp, bottom = 8.dp),
-                horizontalArrangement = Arrangement.End,
-            ) {
-                OutlinePill(
-                    if (syncing) "刷新中…" else "刷新云端（${cards.size}）",
-                    enabled = !loading && !syncing && Store.loggedIn,
-                ) { restart() }
+            if (managing) {
+                OutlinePill("全选", enabled = !busy) {
+                    picked = if (picked.size == cards.size) emptySet() else cards.map { it.seriesId }.toSet()
+                }
+                OutlinePill("取消收藏 ${picked.size}", enabled = picked.isNotEmpty() && !busy) {
+                    val ids = picked.toList()
+                    busy = true
+                    scope.launch {
+                        val failed = runInterruptible(Dispatchers.IO) {
+                            ids.filter { id -> !runCatching { Api.collectSeries(id, false) }.getOrDefault(false) }.toSet()
+                        }
+                        cards.removeAll { it.seriesId in ids && it.seriesId !in failed }
+                        Store.replaceCards(Store.KEY_FAVORITE, cards.toList())
+                        picked = emptySet()
+                        busy = false
+                        managing = false
+                    }
+                }
+                OutlinePill("返回", enabled = !busy) { managing = false; picked = emptySet() }
             }
+            OutlinePill(if (syncing) "刷新中…" else "刷新云端", enabled = !loading && !syncing && !busy && Store.loggedIn) { restart() }
         }
         when {
+            !Store.loggedIn -> Column(
+                Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text("登录后才能同步云端收藏", color = TextMain, fontSize = 20.sp)
+                Spacer(Modifier.height(12.dp))
+                OutlinePill("去登录") { onLogin() }
+            }
             loading -> StatusBox(loading = true, error = null)
-            cloudFailed -> StatusBox(
-                loading = false,
-                error = if (key == Store.KEY_FAVORITE) "收藏没加载出来（网络问题）"
-                else "点赞列表没加载出来（网络问题）",
-                onRetry = { restart() },
-            )
-            cards.isEmpty() -> StatusBox(
-                loading = false, error = null, empty = true,
-                emptyText = if (key == Store.KEY_LIKE) "在播放页点❤，点过赞的剧会出现在这里"
-                else "在详情页点「收藏」就会出现在这里",
-            )
-            else -> BoxWithConstraints(Modifier.fillMaxSize()) {
-                val gap = 12.dp
-                val rowH = ((maxHeight - 4.dp - 8.dp - gap) / 2).coerceAtLeast(140.dp)
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(6),
-                    state = UiMemo.shelfGrid,
-                    contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(gap),
-                    modifier = Modifier.fillMaxSize(),
-                ) {
-                    gridItems(cards, key = { it.seriesId + it.title }) { card ->
-                        SeriesCardView(card, cardHeight = rowH, onClick = { onOpen(card.seriesId) })
+            cloudFailed -> StatusBox(loading = false, error = "收藏没加载出来（网络问题）", onRetry = { restart() })
+            cards.isEmpty() -> StatusBox(loading = false, error = null, empty = true, emptyText = "还没有收藏，在详情页点「收藏」就会出现在这里")
+            else -> LazyVerticalGrid(
+                columns = GridCells.Fixed(6),
+                state = UiMemo.shelfGrid,
+                contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                gridItems(cards, key = { it.seriesId }) { card ->
+                    val sel = card.seriesId in picked
+                    Box(
+                        Modifier.fillMaxWidth().then(
+                            if (managing && sel) Modifier.border(2.dp, Red, RoundedCornerShape(10.dp)) else Modifier
+                        ),
+                    ) {
+                        SeriesCardView(
+                            card = card.copy(cover = Api.imgProxy(card.cover)),
+                            onClick = {
+                                if (managing) {
+                                    picked = if (sel) picked - card.seriesId else picked + card.seriesId
+                                } else onOpen(card.seriesId)
+                            },
+                        )
                     }
                 }
             }
         }
     }
 }
-
-// ---------------- 追更 / 预约（两个独立功能） ----------------
-
-/**
- * 追更页 / 预约页（[initialMode] 0=追更，1=预约）。
- *
- * 拆成两个导航项，理由和 Windows 版一致：
- * - 追更 = 追的剧 + **更新提醒**（更新到第几集、我看到第几集）
- * - 预约 = **待上线 / 已上线** 两个分组，上线后自动从「待上线」挪到「已上线」
- *
- * 数据每次都从云端拉（followList / reserveList）：预约、追更都是账号级操作，
- * 只有以云端为准，多端才能同步。
- */

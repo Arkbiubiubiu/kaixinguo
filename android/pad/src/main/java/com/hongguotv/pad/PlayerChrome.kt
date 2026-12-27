@@ -136,11 +136,9 @@ fun PlayerChrome(
     onDetail: (() -> Unit)? = null,
     /** 真实焦点是否停在控制台（按钮行或浮层）上。PlayerScreen 据此决定方向键是快进退还是移焦点。 */
     onChromeFocus: (Boolean) -> Unit = {},
-    /** 播放页互动：收藏 / 点赞（与 PC 播放器右侧互动栏对齐，TV 收进「更多」） */
+    /** 播放页互动：收藏 */
     fav: Boolean = false,
-    liked: Boolean = false,
     onToggleFav: () -> Unit = {},
-    onToggleLike: () -> Unit = {},
     /** 打开单集评论面板（TV 只读，Pad 可发） */
     onComments: (() -> Unit)? = null,
     /** 控制条出现时是否把焦点直接送进按钮行（TV：只有按 ↓ 进来时才要） */
@@ -394,14 +392,6 @@ fun PlayerChrome(
                         focusRequester = if (onComments == null) panelFirst else null,
                     ) {
                         onToggleFav()
-                        onMenu(PlayerMenu.None)
-                    }
-                    MenuRow(
-                        if (liked) "已点赞" else "点赞",
-                        checked = liked,
-                        tv = isTv,
-                    ) {
-                        onToggleLike()
                         onMenu(PlayerMenu.None)
                     }
                 }

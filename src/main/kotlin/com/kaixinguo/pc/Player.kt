@@ -424,8 +424,6 @@ fun PlayerScreen(
     var reviewTotal by remember { mutableStateOf(0) }
     var introExpanded by remember { mutableStateOf(false) }
     var fav by remember { mutableStateOf(PcStore.contains("favorite", seriesId)) }
-    var followed by remember { mutableStateOf(false) }
-    var liked by remember { mutableStateOf(PcStore.contains("like", seriesId)) }
 
     // ------- 切集末帧定格（旧版 frame-hold）：切集瞬间抓上一集末帧钉住，
     // 新流首帧出来的一瞬间直接换掉（硬切，不做淡入淡出——淡出看着像残影；
@@ -488,7 +486,6 @@ fun PlayerScreen(
         title = d.title
         episodes = d.episodes
         detail = d
-        followed = d.followed
         reviewTotal = withContext(Dispatchers.IO) {
             runCatching { Api.reviews(seriesId, 1) }.getOrNull()?.total ?: 0
         }
@@ -1362,7 +1359,7 @@ fun PlayerScreen(
             }
         }
 
-        // 右侧互动栏：收藏 → 评论 → 点赞 → 追更（旧版抖音式竖排，随 chrome 淡出）
+        // 右侧互动栏：收藏 → 评论（随 chrome 淡出）
         Column(
             Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 96.dp)
                 .graphicsLayer { alpha = if (chromeVisible) 1f else 0f }
@@ -1379,9 +1376,9 @@ fun PlayerScreen(
                 onClick = {
                     val target = !fav
                     scope.launch(Dispatchers.IO) {
-                        runCatching { ShelfRepository.toggle(ShelfKind.Favorite, seriesId, target) }
-                        if (PcStore.contains("favorite", seriesId) != target) PcStore.toggle("favorite", seriesId)
-                        withContext(Dispatchers.Main) { fav = target }
+                        if (FavoriteActions.set(seriesId, target)) {
+                            withContext(Dispatchers.Main) { fav = target }
+                        }
                     }
                 },
                 activeColor = Palette.star,
@@ -1395,21 +1392,6 @@ fun PlayerScreen(
                 onClick = {
                     commentOpen = true
                     if (commentItems.isEmpty()) loadComments(reset = true)
-                },
-            )
-            RailAction(
-                Icons.Filled.Favorite,
-                PcStore.ids("like").size.takeIf { it > 0 }?.toString() ?: "",
-                "点赞",
-                liked,
-                onClick = {
-                    val target = !liked
-                    val vid = episodes.getOrNull(index - 1)?.vid.orEmpty()
-                    scope.launch(Dispatchers.IO) {
-                        if (vid.isNotBlank()) runCatching { ShelfRepository.toggle(ShelfKind.Like, seriesId, target, vid) }
-                        if (PcStore.contains("like", seriesId) != target) PcStore.toggle("like", seriesId)
-                        withContext(Dispatchers.Main) { liked = target }
-                    }
                 },
             )
         }

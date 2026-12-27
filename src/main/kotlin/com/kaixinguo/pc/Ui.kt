@@ -181,13 +181,11 @@ private val NAV = listOf(
     "排行榜" to Icons.Filled.EmojiEvents,
     "新剧" to Icons.Filled.NewReleases,
     "历史" to Icons.Filled.History,
-    "追更" to Icons.Filled.Tv,
+    "收藏" to Icons.Filled.Star,
     "预约" to Icons.Filled.NotificationsActive,
     "我的" to Icons.Filled.Person,
 )
 
-/** 追更空态图标（旧版 EmptyMedia 用 Tv 形）。 */
-val FollowsEmptyIcon = Icons.Filled.Tv
 
 @Composable
 fun Sidebar(selected: String, collapsed: Boolean, onSelect: (String) -> Unit, onToggle: () -> Unit, badge: Int = 0) {
@@ -197,7 +195,7 @@ fun Sidebar(selected: String, collapsed: Boolean, onSelect: (String) -> Unit, on
     ) {
         NAV.forEach { (label, icon) ->
             // 追更未读角标（旧版：bg-destructive 圆形数字，>99 显示 99+）
-            NavItem(label, icon, selected == label, if (label == "追更") badge else 0) { onSelect(label) }
+            NavItem(label, icon, selected == label, 0) { onSelect(label) }
         }
         Spacer(Modifier.weight(1f))
         // 打赏作者：纯自愿入口，点开浮层看赞赏码（Donate.kt）
@@ -759,6 +757,7 @@ fun PosterCard(
     onOpen: () -> Unit,
     onPlay: () -> Unit,
     onCollect: () -> Unit,
+    collectLabel: String = "收藏",
     /** 封面左下角「N 集」角标（找剧/收藏卡有，首页墙没有） */
     coverBadge: String? = null,
     /** 标题下第一行（默认走热度行；收藏页传「共 N 集」） */
@@ -850,7 +849,7 @@ fun PosterCard(
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 DropdownMenuItem(text = { Text("播放", fontSize = 12.sp) }, onClick = { menu = false; onPlay() })
                 DropdownMenuItem(text = { Text("详情", fontSize = 12.sp) }, onClick = { menu = false; onOpen() })
-                DropdownMenuItem(text = { Text("收藏", fontSize = 12.sp) }, onClick = { menu = false; onCollect() })
+                DropdownMenuItem(text = { Text(collectLabel, fontSize = 12.sp) }, onClick = { menu = false; onCollect() })
             }
             // 左下「N 集」角标：底部暗渐变 + 白字（与安卓同一套，不再用胶囊）
             if (!coverBadge.isNullOrBlank()) {
@@ -944,6 +943,7 @@ fun PosterGrid(
     onOpen: (SeriesCard) -> Unit,
     onPlay: (SeriesCard) -> Unit,
     onCollect: (SeriesCard) -> Unit,
+    collectLabel: (SeriesCard) -> String = { "收藏" },
     modifier: Modifier = Modifier,
     scrollable: Boolean = true,
     /** 外部滚动状态：列表页进详情返回时保留位置；不传则每次新建（旧行为）。 */
@@ -996,6 +996,7 @@ fun PosterGrid(
                             onOpen = { onOpen(card) },
                             onPlay = { onPlay(card) },
                             onCollect = { onCollect(card) },
+                            collectLabel = collectLabel(card),
                             coverBadge = coverBadge(card),
                             metaLine = metaLine(card),
                             tagsLine = tagsLine(card),

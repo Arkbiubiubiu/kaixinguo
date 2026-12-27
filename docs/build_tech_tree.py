@@ -27,7 +27,7 @@ N = [
     dict(id="P-RANK", layer="L1", name="PC 排行榜", summary="榜单分类、筛选、月榜、演员榜；大类/子榜/筛选/列表/分页/滚动全部记忆，详情返回保留。PC 1.2.181：翻页去重后无新内容最多再试 2 次即停止，loadingMore 用 finally+NonCancellable 复位不再永久卡「加载中」；翻页请求强制 refresh=true 与安卓一致。", files=["RankScreen.kt: RankPage"]),
     dict(id="P-NEW", layer="L1", name="PC 新剧 / 日历", summary="新剧列表、上线日历；视图/分类/日期/分页/滚动存 PageMemo，从详情返回保留现场。", files=["NewScreen.kt: NewPage"]),
     dict(id="P-HISTORY", layer="L1", name="PC 历史页", summary="本地/云端历史、筛选、管理、继续播。", files=["LibraryScreens.kt: HistoryPage"]),
-    dict(id="P-LIBRARY", layer="L1", name="PC 追更/预约/我的", summary="追更提醒、预约、收藏/点赞入口、账号同步码。", files=["LibraryScreens.kt: FollowsPage/ReservePage/MinePage"]),
+    dict(id="P-LIBRARY", layer="L1", name="PC 收藏/预约/我的", summary="收藏（云端拉取、取消收藏写云端）、预约、我的（账号与匹配码）。", files=["LibraryScreens.kt: FavoritePage/ReservePage/MinePage", "FavoriteActions.kt"]),
     dict(id="P-DETAIL", layer="L1", name="PC 详情页", summary="详情、选集、季、剧评、相关推荐、继续看。", files=["DetailScreen.kt"]),
     dict(id="P-PLAYER", layer="L1", name="PC 播放器", summary="起播、切集、清晰度、倍速、队列、预取、看门狗、历史、弹幕、评论。**独立全屏播放页(进入播放隐藏「刷剧」侧栏)**；顶栏=返回/剧名·集数/详情·选集；底部控制条 播放/倍速/清晰度/选集/音量/全屏；Esc 退出播放。2026-12-19（1.2.171）：清晰度菜单可实时开关 GPU 画面增强，舞台尺寸防抖后传给引擎按最终显示尺寸直出；暂停时只记状态，恢复/起播生效。2026-12-22（1.2.176）：历史/续播点自然播到片尾时允许自动切一次下一集，后续集仍从 0 秒开始并保留 3 秒防连续跳集保护。2026-12-23（1.2.177）：下一集后台预热 probe/视频首帧/音频首段，片尾通过持久共享声卡直接接管，旧集尾部排空后无静音空洞接新集；预热失败/格式变化自动回退单集流程。2026-12-25（1.2.178）：片源探测拒绝半截输出；完整拿到时长、帧率、音轨才起播，不完整自动重试一次，仍失败则明确提示重试，不再用 25fps/时长0 缺省值造成音画不同步和 00:00。", files=["Player.kt", "VideoEngine.kt", "SeamlessAudioBus.kt", "PlaybackPrefetch.kt"]),
     dict(id="P-FEED", layer="L1", name="PC 刷剧", summary="整屏连播、换剧、预览不记历史；**后 5 部第一集真实流预取（warmFeed），进页即预拉下一页**。", files=["FeedPlayerScreen.kt: FeedPlayerPage", "Player.kt: embedded"]),
@@ -41,7 +41,7 @@ N = [
     dict(id="A-DETAIL", layer="L1", name="Android 详情页", summary="详情、选集、季、剧评、相关推荐、继续看；fresh 详情先显示，账号状态/历史后台补并局部重试；简介默认两行折叠；选集每 50 集分段；Android 2.2.299 删除“快速跳集”（−10/输入框/+10/跳转）整块，上方选择分段、下方直接显示该段剧集；从播放返回恢复实际播放集与焦点。", files=["DetailScreen.kt"]),
     dict(id="A-PLAYER", layer="L1", name="Android 播放页", summary="起播、队列、预取、无缝切集、看门狗、历史、进度上报；详情走当前活跃新取窗/现拉，失败可重试，失败重试防连按，TV 媒体键/快进提示补齐。Android 2.2.298：刷剧起播用 takeOrAwait 接管在途预载（6s 总超时，未开始任务直接回退正常取流），低内存电视后续集预取上限 2。Android 2.2.302：修复 TV 按 ↓ 唤出控制条后因按钮行持有焦点导致 5 秒计时失效、控制条常驻；无操作 5 秒后照常收起并把焦点还给全屏层。Android 2.2.303：播放器日志统一写入 app.log；卡顿重试、重试耗尽、播放器错误、详情/起播失败、空季与不支持编码时记录 series/episode/vid/pos/state/buffer/errorCode 并触发即时上传。", files=["PlayerScreen.kt"]),
     dict(id="A-CHROME", layer="L1", name="Android 播放控制条", summary="进度条、播放/暂停、上下集、倍速、清晰度、选集、弹幕设置；更多菜单首焦进入评论项。Android 2.2.302：TV 播放中无论按 ↑ 或 ↓ 唤出，焦点停在按钮行也参与 5 秒自动隐藏；暂停、打开浮层或输入弹幕时仍不收起。", files=["PlayerChrome.kt"]),
-    dict(id="A-MISC", layer="L1", name="Android 其余页面", summary="找剧、排行、新剧、历史、收藏/点赞、追更、预约、我的、设置、演职员；UiMemo 只保留选择/滚动；Android 2.2.298 TV 全站统一 48dp/16sp、错误重试落焦，收藏每 4 部并发现拉 fresh 详情。Android 2.2.299：出品方/演职员页资料+全部作品增加 15 分钟内存缓存（最多 32 个，用户明确授权），同出品方返回立即显示并保留滚动位置，过期/失败重试才重拉。Android 2.2.301：设置里的刷剧屏蔽默认折叠并显示数量，展开后可逐条恢复/全部恢复/收起，恢复后的 TV 焦点落到相邻条目，清空后回到存储区。", files=["FindScreens.kt", "RankScreens.kt", "NewScreens.kt", "RecordsScreens.kt", "FollowScreens.kt", "AccountScreens.kt", "SettingsScreen.kt", "CreatorScreens.kt"]),
+    dict(id="A-MISC", layer="L1", name="Android 其余页面", summary="找剧、排行、新剧、历史、收藏、预约、我的、设置、演职员；追更和点赞功能及对应页面/通知任务已移除（左侧导航保留「历史」与独立「收藏」）；收藏页改为批量卡片接口直出并支持管理取消收藏。Android 2.2.299 出品方/演职员页 15 分钟内存缓存；2.2.301 设置刷剧屏蔽默认折叠。", files=["FindScreens.kt", "RankScreens.kt", "NewScreens.kt", "RecordsScreens.kt", "ReserveScreens.kt", "AccountScreens.kt", "SettingsScreen.kt", "CreatorScreens.kt"]),
     dict(id="A-SOCIAL", layer="L1", name="Android 评论/弹幕/打赏", summary="单集评论、剧评、弹幕窗口/发送、打赏码。Android 2.2.298：TV 评论改焦点组，关闭/重试/回复/收起明确落焦，正文 16sp；回复可遥控展开、失败重试，发送绑定剧集/评论/代次防止旧响应串台。", files=["CommentsPanel.kt", "Danmaku.kt", "DonateDialog.kt"]),
     dict(id="A-LOGIN", layer="L1", name="Android 登录/配对", summary="短信 MFA、账号 cookies、匹配码。Android 2.2.298：TV 配对码输入框 52dp，先聚焦确定后再调键盘、返回先收键盘；失败可重试并落焦，退出后旧配对响应丢弃。", files=["Login.kt", "LoginScreen.kt: 账号区"]),
 
@@ -50,7 +50,7 @@ N = [
     dict(id="D-DETAIL", layer="L2", name="详情/选集/季", summary="详情、集数映射、季切换、相关推荐、剧评；Android 展示每次都通过 fetchSeriesDetailFresh/活跃短窗现拉，相关推荐、季清单、剧评不做小时级缓存。", files=["DetailScreen.kt 两端", "Api.fetchSeriesDetailFresh/seasons/reviews/related"]),
     dict(id="D-PLAY", layer="L2", name="播放编排", summary="选档、取流、预取、队列、无缝切集、看门狗、清晰度/倍速；**全 VVC 集先等转码 job 再选档**；**下一集未就绪不得预排后一集，防止播完跳过 N+1**。Android 2.2.298：FeedPreload 按内存预算复用/接管任务，6s takeOrAwait 超时回退并关闭 RemoteVideo。", files=["PlayerScreen.kt / Player.kt", "PlaybackSession.kt", "PlaybackSourcePlanner.kt", "PlaybackGuard.kt", "PlayerUiState.kt", "PlaybackPrefetch.kt", "FeedPreload.kt"]),
     dict(id="D-HISTORY", layer="L2", name="历史 / 续播", summary="记录真实播放、续播秒数、跨端合并、历史页。合并策略已收口到 HistoryRepository（PC/Android 共用）。2026-12-18：换账号清本机旧历史（clearAccount + uid 变时 clearHistory + 清 histVerCache），防两账号历史混在一起。2026-12-19：clearHistory 还要清 progress_<seriesId>/pos_<vid>/lastPos（否则详情页 Store.progress 回落旧值显示「继续看第N集」）；Store.init 自愈清孤儿 progress_。Android 2.2.296：换账号总清 UiMemo/DetailCache/FreshHomeBootstrap 待接管任务，并删除旧书架卡片缓存与 feed-cache 文件。", files=["HistoryStore.kt / PcHistoryStore.kt", "HistoryRepository.kt", "Api.historySync/reportProgress"]),
-    dict(id="D-ACCOUNT", layer="L2", name="账号 / 书架", summary="登录、配对、收藏、点赞、追更、预约、云端状态。Android 2.2.298：登录态收藏 ID 去重后每 4 部并发现拉 fresh 详情，首批先显示；匹配码旧响应校验账号/代次。", files=["Login.kt / PcLogin.kt", "Api.shelf/follow/reserve/like/pair"]),
+    dict(id="D-ACCOUNT", layer="L2", name="账号 / 书架", summary="登录、配对、收藏、预约、云端状态（取消点赞/追更）。收藏云接口取 ID 后按批走 /api/shelf-cards 直出标题封面；refreshPairState 实现主设备定时把最新登录凭证推回 canonical 匹配码、副设备自动拉新凭证。", files=["Login.kt / PcLogin.kt", "Api.shelf/reserve/pair/refreshPairState"]),
     dict(id="D-SOCIAL", layer="L2", name="评论 / 弹幕", summary="单集评论、剧评、回复、点赞、弹幕拉取/发送/渲染。Android 2.2.298：评论/回复严格解析区分空列表与接口失败，页面可显示错误态与重试。", files=["CommentsPanel.kt", "Danmaku.kt", "Player.kt 弹幕层"]),
     dict(id="D-SETTINGS", layer="L2", name="设置 / 缓存", summary="播放设置、服务配置、缓存清理、刷剧屏蔽折叠管理、关于/更新入口。Android 2.2.301：刷剧屏蔽默认收起并显示已屏蔽数量，展开可逐条恢复、全部恢复或收起，不再让 14 条记录占满设置页。", files=["SettingsScreen.kt（PC/Android）", "Store / PcStore"]),
     dict(id="D-UPDATE", layer="L2", name="更新", summary="检查清单、下载、sha256、安装/重启。", files=["Updater.kt 两端", "UpdateProvider.kt", "ListUpdate.kt"]),
@@ -110,7 +110,7 @@ N = [
     dict(id="P-SETTINGS", layer="L1", name="PC 设置页", summary="外观/播放(自动下一集/看完删除/最小化暂停/画面增强/连播预取集数/默认倍速)/磁盘清缓存/服务配置(取流/签名/token/历史基址/更新源/设备身份)/关于+检查更新。设置走 PcStore 可观察镜像，改完立即生效。", files=["SettingsScreen.kt:108 SettingsPage", "SettingsScreen.kt:400 ServiceField"]),
     dict(id="P-CREATOR", layer="L1", name="PC 演职员页", summary="演职员资料+作品列表；user_id 取真名，按 tab_type=11/29 双通道搜索兜底并过滤 0 集条目。", files=["CreatorPage.kt:63 CreatorScreen"]),
     # -- L1/L2 Android 补 --
-    dict(id="A-INIT", layer="L1", name="Android 启动/初始化/权限/生命周期", summary="Store.init 清旧卡片/feed-cache；注入 App 全局态后在 setContent 前预发首页 fresh 请求；LogUploader.start、DeviceResolver.init(Go取流)；公告/flags/更新/历史合并/找剧预热等让路到首页首新鲜包之后；onStart/onStop→AppLifecycle(退后台暂停)；Android13+ 通知权限与 FollowNotifyWorker 12h 保持。", files=["MainActivity.kt", "FreshHomeBootstrap.kt", "FollowNotifyWorker.kt:schedule", "App.kt"]),
+    dict(id="A-INIT", layer="L1", name="Android 启动/初始化/权限/生命周期", summary="Store.init 清旧卡片/feed-cache；注入 App 全局态后在 setContent 前预发首页 fresh 请求；LogUploader.start、DeviceResolver.init(Go取流)；公告/flags/更新/历史合并/找剧预热等让路到首页首新鲜包之后；onStart/onStop→AppLifecycle(退后台暂停)；启动清理已下线的追更通知任务与渠道；onResume 后台 refreshPairState 同步匹配码登录态。", files=["MainActivity.kt", "FreshHomeBootstrap.kt", "App.kt"]),
     dict(id="A-TV-FOCUS", layer="L1", name="TV 焦点体系 / 遥控器键位", summary="TvRoot 整屏单点焦点框(TvFocusFrame)；侧栏 NavRail 锁+1dp 焦点跳板+返回语义(压栈出栈/进板块回导航层/顶层再退出)；播放器 tvKeys/feedKeys/媒体键 KEYCODE_MEDIA_*/数字键快进；Pad 不锁、无焦点框、触屏优先。Android 2.2.298：全站 TV 控件统一 48dp/主字号 16sp，列表卡与操作加焦点框；管理/重试等节点替换时做焦点交接，错误态自动聚焦重试。Android 2.2.301：刷剧返回菜单和分类面板采用显式焦点环，上下左右只在当前面板循环，不再漏到导航栏；设置屏蔽列表展开、恢复与收起时保持焦点落点。Android 2.2.302：播放控制条 5 秒自动收起时同步清掉按钮焦点并交还全屏层，再次按 ↓ 可重新进入播放键。", files=["Theme.kt:TvRoot/TvFocusFrame", "App.kt:NavRail/BackHandler", "PlayerScreen.kt:tvKeys/feedKeys"]),
     dict(id="A-MEMO", layer="L2", name="浏览状态记忆 UiMemo", summary="面板只保留用户所在位置：刷剧活跃会话(feedTab/cursor/cards/page/feedReturnKeep)、各列表滚动、页签/筛选/搜索词/日期/焦点锚点；不保存首页/榜单/新剧/日历/收藏/点赞/追更/预约/演职员的业务卡片或详情，返回必现拉。Android 2.2.299 唯一业务缓存例外：CreatorCache 15 分钟保存出品方资料+作品并由 UiMemo.creatorGrid 恢复滚动；其它列表不适用。", files=["UiMemo.kt"]),
     dict(id="A-PLAY-SESSION", layer="L2", name="播放页状态分层", summary="UI 状态(PlayerUiState：控制条/浮层/提示/评论/输入) 与 单集会话(PlaybackSession：preparedIndex/tiers/curDef/duration/preparing/failed/attempt/switching) 分层；UI 只订阅状态。", files=["PlaybackSession.kt", "PlayerUiState.kt"]),
@@ -130,7 +130,6 @@ N = [
     dict(id="X-PC-LOG", layer="L4", name="PC 日志落盘/回传", summary="Log.sink→println+DiagLog 落 app.log(>5MB 滚动)；ClientLog 每 10 分钟增量(≤256KB/次、失败静默)到 /api/clientlog，标准证书校验。", files=["Main.kt:694 DiagLog", "ClientLog.kt:18 start"]),
     dict(id="X-PC-RESOLVER", layer="L4", name="PC 本机取流服务", summary="随包 streamsrv.exe 只监听 127.0.0.1:38120；注册匿名设备取直链后作废；启动最多等 4s health；用户自填取流地址时不启动。", files=["Resolver.kt:16 Resolver"]),
     # -- L4 Android 平台补 --
-    dict(id="X-AN-NOTIFY", layer="L4", name="追更/预约 系统通知", summary="CoroutineWorker 周期(12h/联网/KEEP)：后台拉起先补 Store.init+App 全局态，未登录 success；调 Store.checkFollowUpdates() 有新增发「追更提醒」；Android13+ 无权限跳过；静默不崩。", files=["FollowNotifyWorker.kt"]),
     dict(id="X-AN-NET", layer="L4", name="网络安全配置(明文收窄)", summary="res/xml/network_security_config.xml：默认只 HTTPS；仅 localhost/127.0.0.1(本机代理) 与 192.168.1.54(局域网签名/取流/更新) 允许明文；Manifest networkSecurityConfig 取代全局 usesCleartextTraffic。", files=["res/xml/network_security_config.xml", "AndroidManifest.xml"]),
     # -- L4 发布/工具链补 --
     dict(id="X-RELEASE", layer="L4", name="发布流水线", summary="tools/release.py 一条命令：bump→gradle 构建(tv/pad universal+2ABI、pc MSI)→verify_dex→stage→release_manifest 清单→scp+远端 sha 校验→prune_remote(留2版)→publish_github(gh release+写 github-release-tag)→copy_to_desktop。五参校验缺失即失败；私参不打印不入库。", files=["tools/release.py"]),
@@ -282,13 +281,11 @@ EDGES = [
     # Android 启动/焦点/领域
     ("S-PAD","A-INIT","启动"), ("S-TV","A-INIT","启动"), ("A-INIT","A-SHELL","组合 App()"), ("A-INIT","X-AN-STORE","Store.init"),
     ("A-INIT","X-AN-GO","DeviceResolver.init"), ("A-INIT","X-AN-UPD","LogUploader.start"), ("A-INIT","C-API","fetchFlags"),
-    ("A-INIT","X-AN-NOTIFY","建渠道+调度"), ("A-INIT","X-AN-NET","装载网络配置"),
     ("A-SHELL","A-TV-FOCUS","焦点/返回/遥控器"), ("A-SHELL","A-MEMO","状态记忆"),
     ("A-FEED","X-AN-CACHE","预载/缓存"), ("A-FEED","A-MEMO","刷剧现场"),
     ("A-DETAIL","A-PLAY-SOURCE","预热前2集"), ("A-DETAIL","A-MEMO","详情滚动/页签"),
     ("A-PLAYER","A-PLAY-SESSION","状态分层"), ("A-PLAYER","A-PLAY-SOURCE","选档/预取"), ("A-PLAYER","A-CHROME","控制条"), ("A-PLAYER","X-AN-NET","本机代理明文"), ("A-PLAYER","D-LOG","关键播放日志"),
     ("A-PLAY-SESSION","A-CHROME","读状态"), ("A-PLAY-SOURCE","C-API","playinfo/档位"), ("A-PLAY-SOURCE","C-PROXY","头部/本地代理"),
-    ("X-AN-NOTIFY","D-ACCOUNT","追更更新数"), ("X-AN-NOTIFY","X-AN-STORE","基线fb_*"), ("X-AN-NOTIFY","C-API","followUpdates"),
     ("X-AN-NET","C-PROXY","放行localhost明文"), ("X-AN-NET","C-API","放行192.168.1.54明文"),
     ("A-MISC","A-MEMO","列表返回现场"), ("A-LOGIN","A-TV-FOCUS","TV配对码前置"),
     # 共享核心
@@ -450,7 +447,7 @@ MERGE = [
   dict(title="取流解析链 → 一个 Resolver 契约", nodes=["C-API","V-PLAYINFO","R-STREAM","R-ORO","X-AN-GO"],
        why="本机直连、SDK、oroplay、兼容接口、转码各自重试/缓存，超时预算不一致。",
        action="统一返回 Tier 列表和错误码；删死路径；转码异步 job；当前播放优先。"),
-  dict(title="收藏/点赞/追更/预约 → 一个 ShelfRepository", nodes=["D-ACCOUNT","C-API","X-PC-STORE","X-AN-STORE"],
+  dict(title="收藏/预约 → 一个 ShelfRepository", nodes=["D-ACCOUNT","C-API","X-PC-STORE","X-AN-STORE"],
        why="四类书架行为各自一套 set/API/页面，解析和缓存重复。",
        action="统一 ShelfKind + ShelfRow + 本地缓存；上游差异放 adapter。"),
   dict(title="季发现：seasons / nextSeason / fillMissing → 一个 SeasonService", nodes=["D-DETAIL","C-API"],

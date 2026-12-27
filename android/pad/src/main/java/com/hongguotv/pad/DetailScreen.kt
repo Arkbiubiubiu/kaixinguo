@@ -101,13 +101,10 @@ fun DetailScreen(
     var favorite by remember(seriesId) {
         mutableStateOf(!Store.loggedIn && Store.contains(Store.KEY_FAVORITE, seriesId))
     }
-    var followed by remember(seriesId) {
-        mutableStateOf(!Store.loggedIn && Store.contains(Store.KEY_FOLLOW, seriesId))
-    }
     var relatedGroups by remember(seriesId) { mutableStateOf<List<RelatedGroup>>(emptyList()) }
     /** 同一部剧的全部季（plan 接口）；相关推荐会漏季，这里单独补一份完整的 */
     var seasons by remember(seriesId) { mutableStateOf<List<SeasonRef>>(emptyList()) }
-    // 登录态的收藏/追更/预约状态与详情并行拉最新；未登录时本地 Store 是权威来源。
+    // 登录态的收藏/预约状态与详情并行拉最新；未登录时本地 Store 是权威来源。
     var reservedIds by remember(seriesId) {
         mutableStateOf(if (Store.loggedIn) emptySet() else Store.ids(Store.KEY_RESERVE).toSet())
     }
@@ -133,7 +130,7 @@ fun DetailScreen(
     val scope = rememberCoroutineScope()
 
     // 滚动触发阈值：焦点元素底边超过"视口高度 − 下边距(96dp)"才向下滚动；
-    // 顶部区(返回/继续看/收藏/追更/出品方/展开)都在阈值线以上 → 不滚、页面不动。
+    // 顶部区(返回/继续看/收藏/预约/出品方/展开)都在阈值线以上 → 不滚、页面不动。
     // 用自定义 BringIntoViewSpec 接管"聚焦自动滚动"，不再默认把页面往上抬。
     val detailThresholdPx = with(LocalDensity.current) { 96.dp.toPx() }
     val detailBringSpec = remember(detailThresholdPx) {
@@ -150,7 +147,7 @@ fun DetailScreen(
         }
     }
 
-    // 焦点回到顶部区（返回/继续看/收藏/追更/展开）时，主动把整页滚回顶部，
+    // 焦点回到顶部区（返回/继续看/收藏/预约/展开）时，主动把整页滚回顶部，
     // 确保标题/封面/简介完整可见（顶部非焦点内容不会被焦点顺序带出来，这是"上不去顶部"的根因）。
     fun detailScrollTop() {
         scope.launch { runCatching { UiMemo.detailScroll.scrollTo(0) } }
@@ -270,7 +267,6 @@ fun DetailScreen(
             return@LaunchedEffect
         }
         detail = d
-        followed = if (Store.loggedIn) d.followed else Store.contains(Store.KEY_FOLLOW, seriesId)
         resumeIdx = Store.progress(seriesId)
         if (d.onlineSubscribed && seriesId !in reservedIds) {
             reservedIds = reservedIds + seriesId
@@ -279,8 +275,6 @@ fun DetailScreen(
             val card = cardOf(d)
             Store.setCard(Store.KEY_FAVORITE, card, favorite)
             Store.setCard(Store.KEY_RESERVE, card, seriesId in reservedIds)
-            Store.setCard(Store.KEY_FOLLOW, card, followed)
-            Store.setCard(Store.KEY_LIKE, card, d.hasDigg)
         }
         loading = false
 
@@ -331,7 +325,6 @@ fun DetailScreen(
     LaunchedEffect(seriesId, statusRetry) {
         if (!Store.loggedIn) {
             favorite = Store.contains(Store.KEY_FAVORITE, seriesId)
-            followed = Store.contains(Store.KEY_FOLLOW, seriesId)
             reservedIds = Store.ids(Store.KEY_RESERVE).toSet()
             accountStatusError = false
             accountStatusLoading = false
@@ -372,8 +365,6 @@ fun DetailScreen(
             val card = cardOf(fresh)
             Store.setCard(Store.KEY_FAVORITE, card, favorite)
             Store.setCard(Store.KEY_RESERVE, card, seriesId in reservedIds)
-            Store.setCard(Store.KEY_FOLLOW, card, followed)
-            Store.setCard(Store.KEY_LIKE, card, fresh.hasDigg)
         }
     }
 
@@ -709,7 +700,7 @@ fun DetailScreen(
                                     MetaChip(if (favorite) "★ 已收藏" else "☆ 收藏", active = favorite, activeColor = Star, onFocused = { detailScrollTop() }) {
                                         val next = !favorite
                                         favorite = next
-                                        Store.toggleCard(Store.KEY_FAVORITE, cardOf(d))
+                                        Store.setCard(Store.KEY_FAVORITE, cardOf(d), next)
                                         scope.launch {
                                             val ok = runInterruptible(Dispatchers.IO) {
                                                 runCatching { ShelfRepository.toggle(ShelfKind.Favorite, seriesId, next) }
@@ -717,7 +708,7 @@ fun DetailScreen(
                                             }
                                             if (!ok) withContext(Dispatchers.Main) {
                                                 favorite = !next
-                                                Store.toggleCard(Store.KEY_FAVORITE, cardOf(d))
+                                                Store.setCard(Store.KEY_FAVORITE, cardOf(d), !next)
                                                 actionMsg = if (Store.loggedIn) {
                                                     "收藏没同步成功，检查网络后重试"
                                                 } else {
@@ -767,37 +758,22 @@ fun DetailScreen(
                                 MetaChip(if (favorite) "★ 已收藏" else "☆ 收藏", active = favorite, activeColor = Star, onFocused = { detailScrollTop() }) {
                                     val next = !favorite
                                     favorite = next
-                                    Store.toggleCard(Store.KEY_FAVORITE, cardOf(d))
+                                    Store.setCard(Store.KEY_FAVORITE, cardOf(d), next)
                                     scope.launch {
                                         val ok = runInterruptible(Dispatchers.IO) {
                                             runCatching { ShelfRepository.toggle(ShelfKind.Favorite, seriesId, next) }.getOrDefault(false)
                                         }
                                         if (!ok) withContext(Dispatchers.Main) {
                                             favorite = !next
-                                            Store.toggleCard(Store.KEY_FAVORITE, cardOf(d))
+                                            Store.setCard(Store.KEY_FAVORITE, cardOf(d), !next)
                                             actionMsg = if (Store.loggedIn) "收藏没同步成功，检查网络后重试" else "未登录，收藏只保存在本机"
                                         }
                                     }
                                 }
-                                MetaChip(if (followed) "♥ 已追更" else "♡ 追更", active = followed, activeColor = Color(0xFFFF4D4F), onFocused = { detailScrollTop() }) {
-                                    val next = !followed
-                                    followed = next
-                                    Store.toggleCard(Store.KEY_FOLLOW, cardOf(d))
-                                    scope.launch {
-                                        val ok = runInterruptible(Dispatchers.IO) {
-                                            runCatching { ShelfRepository.toggle(ShelfKind.Follow, seriesId, next) }.getOrDefault(false)
-                                        }
-                                        if (!ok) withContext(Dispatchers.Main) {
-                                            followed = !next
-                                            Store.toggleCard(Store.KEY_FOLLOW, cardOf(d))
-                                            actionMsg = if (Store.loggedIn) "追更没同步成功，检查网络后重试" else "未登录，追更只保存在本机"
-                                        }
-                                    }
-                                }
                             }
-                            accountStatusLoading -> StatusChipPlaceholder("正在同步收藏与追更状态…")
+                            accountStatusLoading -> StatusChipPlaceholder("正在同步收藏状态…")
                             else -> MetaChip(
-                                "收藏/追更状态未同步 · 重试",
+                                "收藏状态未同步 · 重试",
                                 active = true,
                                 activeColor = Warm,
                                 onFocused = { detailScrollTop() },
@@ -1028,8 +1004,7 @@ private fun MetaChip(
     onFocused: () -> Unit = {},
     onClick: () -> Unit,
 ) {
-    // **PC 同款激活色**：收藏激活 = 黄（text-star #FF9500，星标实心）、
-    // 追更/点赞激活 = 红（text-hot）。未激活保持中性 PanelHi。
+    // 收藏激活 = 黄（星标实心），未激活保持中性 PanelHi。
     Box(
         Modifier
             .height(48.dp)

@@ -67,7 +67,7 @@ import kotlinx.coroutines.withContext
 
 /**
  * 详情页：沉浸背景 + 左海报 + 右信息 + 选集 / 剧评 / 相关推荐。
- * 收藏、追更按钮直接调 core 的 Api（走签名服务）。
+ * 收藏、预约按钮直接调 core 的 Api（走签名服务）。
  */
 @Composable
 fun DetailScreen(seriesId: String, initialTab: Int = 0, onBack: () -> Unit, onPlay: (Int, Long) -> Unit, onOpenSeason: (String) -> Unit = {}, onCreator: (String) -> Unit = {}) {
@@ -93,9 +93,6 @@ fun DetailScreen(seriesId: String, initialTab: Int = 0, onBack: () -> Unit, onPl
         PageMemo.detailTab = tab
     }
     var fav by remember { mutableStateOf(PcStore.contains("favorite", seriesId)) }
-    var followed by remember { mutableStateOf(false) }
-    var liked by remember { mutableStateOf(false) }
-    var likedVid by remember { mutableStateOf("") }
     var message by remember { mutableStateOf<String?>(null) }
     /** 銆岀户缁湅銆嶇殑闆嗗彿锛氫簯绔巻鍙?> 鏈湴杩涘害 > 1锛堟棫鐗?resolveResumeEntry 鍚岃涔夛級 */
     var continueIndex by remember { mutableStateOf(1) }
@@ -109,8 +106,6 @@ fun DetailScreen(seriesId: String, initialTab: Int = 0, onBack: () -> Unit, onPl
             launch {
                 val d = withContext(Dispatchers.IO) { runCatching { Api.ensureDetail(seriesId) }.getOrNull() }
                 detail = d
-                followed = d?.followed ?: false
-                liked = d?.hasDigg ?: false
                 // 详情页打开就把前 2 集交给服务端预热：VVC 集会在后台开始转码，
                 // 用户看完简介再点播放时大概率已经命中缓存。
                 if (d != null) launch(Dispatchers.IO) {
@@ -331,41 +326,12 @@ fun DetailScreen(seriesId: String, initialTab: Int = 0, onBack: () -> Unit, onPl
                                     val ok = runCatching { ShelfRepository.toggle(ShelfKind.Favorite, seriesId, target) }.getOrDefault(false)
                                     withContext(Dispatchers.Main) {
                                         if (ok) {
-                                            fav = PcStore.toggle("favorite", seriesId) == target
+                                            PcStore.setLocal("favorite", seriesId, target)
+                                            PageMemo.favoriteAt = 0L
+                                            fav = target
                                             message = if (target) "已加入收藏" else "已取消收藏"
                                         } else {
                                             message = "收藏失败（需要登录）"
-                                        }
-                                    }
-                                }
-                            }
-                            // 点赞对象是当前「继续看」那一集的 vid（旧版同语义）
-                            val likeVid = d?.episodes?.firstOrNull { it.index == continueIndex }?.vid.orEmpty()
-                            SecondaryButton(if (liked) "已赞" else "点赞", icon = if (liked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, iconTint = if (liked) Palette.accent else Palette.dim) {
-                                if (likeVid.isEmpty()) return@SecondaryButton
-                                val target = !liked
-                                scope.launch(Dispatchers.IO) {
-                                    val ok = runCatching { ShelfRepository.toggle(ShelfKind.Like, seriesId, target, likeVid) }.getOrDefault(false)
-                                    withContext(Dispatchers.Main) {
-                                        if (ok) liked = target
-                                        message = if (ok) (if (target) "已点赞" else "已取消点赞") else "操作失败（需要登录）"
-                                    }
-                                }
-                            }
-                            // 追更（对齐官方详情页）：仅连载中的剧显示
-                            if (d?.status == "0") {
-                                SecondaryButton(if (followed) "已追更" else "追更", icon = if (followed) Icons.Filled.Check else Icons.Filled.Add) {
-                                    val target = !followed
-                                    scope.launch(Dispatchers.IO) {
-                                        val ok = runCatching { ShelfRepository.toggle(ShelfKind.Follow, seriesId, target) }.getOrDefault(false)
-                                        // 追更成功立刻把更新提醒基线记成当前集数
-                                        // （旧版 follow_service 同口径：从现在起出新集才提示）
-                                        if (ok && target) {
-                                            PcStore.seedFollowBaseline(seriesId, d?.episodeCount ?: 0)
-                                        }
-                                        withContext(Dispatchers.Main) {
-                                            if (ok) followed = target
-                                            message = if (ok) (if (target) "已追更" else "已取消追更") else "操作失败（需要登录）"
                                         }
                                     }
                                 }

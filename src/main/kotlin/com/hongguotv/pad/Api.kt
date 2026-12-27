@@ -37,23 +37,7 @@ data class ReviewPage(
 /** 演职员资料。 */
 data class CreatorProfileInfo(val id: String, val name: String, val avatar: String, val desc: String)
 
-/** 追更条目（relation/get_user_action 的扩展形态：带最新集数与观看进度）。 */
-data class FollowUpdateItem(
-    val seriesId: String,
-    val title: String,
-    val cover: String,
-    val episodeCount: Int,
-    /** 看到第几集（服务端 expand.latest_watched_vid_index，0=没看过） */
-    val watchedIndex: Int = 0,
-    /** 是否完结（expand.series_status != 0） */
-    val finished: Boolean = false,
-)
 
-data class FollowUpdatePage(
-    val items: List<FollowUpdateItem> = emptyList(),
-    val cursor: String = "",
-    val hasMore: Boolean = false,
-)
 
 /** 单集评论条目（播放器评论区）。 */
 data class EpisodeComment(
@@ -2734,32 +2718,6 @@ object Api {
      * action_type 3 赞 / 4 取消；business_param.video_id 填的是剧 id
      * （官方体字段名与语义不符，照抄）。
      */
-    fun diggVideo(vid: String, seriesId: String, digg: Boolean): Boolean {
-        if (!App.state.loggedIn || vid.isEmpty() || seriesId.isEmpty()) return false
-        val body = JSONObject()
-            .put("action_category", 1)
-            .put("action_reason_remark", "like_click")
-            .put("action_type", if (digg) 3 else 4)
-            .put(
-                "business_param",
-                JSONObject()
-                    .put("book_id", 0)
-                    .put("has_aigc_content", false)
-                    .put("modify_count", 0)
-                    .put(
-                        "shark_param",
-                        JSONObject()
-                            .put("enter_from", "MainFragmentActivity")
-                            .put("page_list", "MainFragmentActivity")
-                            .put("previous_page", ""),
-                    )
-                    .put("video_id", seriesId),
-            )
-            .put("object_id", vid)
-            .put("object_type", 6)
-            .toString()
-        return writeOk(signedPost("/novel/articleapi/do_action/v1/", body))
-    }
 
     /**
      * 预约列表。原版走 subscribe/list/v1，is_online 分别取 false/true 各拉一次
@@ -2808,90 +2766,10 @@ object Api {
      * **不是** video_data 数组——之前按 video_data 收，所以永远 0 条。
      * 条目里没有 series_id/book_id 时用 video_id 兜底（原版 findSeriesId 同口径）。
      */
-    fun followList(): List<SeriesCard> {
-        if (!App.state.loggedIn) return emptyList()
-        val query = JSONArray()
-            .put(JSONArray().put("action_channel").put("9"))
-            .put(JSONArray().put("count").put("50"))
-            .put(JSONArray().put("cursor_str").put(""))
-        val text = runCatching {
-            signedGet("/novel/articleapi/relation/get_user_action/v1/", query)
-        }.getOrNull() ?: return emptyList()
-        val root = runCatching { JSONObject(text) }.getOrNull() ?: return emptyList()
-        if (root.optInt("code", -1) != 0) {
-            Log.d("PadWrite", "followList code=${root.optInt("code")}")
-            return emptyList()
-        }
-        val mix = root.optJSONObject("data")?.optJSONArray("mix_data") ?: return emptyList()
-        val out = mutableListOf<SeriesCard>()
-        for (i in 0 until mix.length()) {
-            val v = mix.optJSONObject(i)?.optJSONObject("video") ?: continue
-            val common = v.optJSONObject("common") ?: continue
-            val title = common.optString("title")
-            if (title.isEmpty()) continue
-            val vid = v.optString("video_id")
-            val sid = v.optString("series_id")
-                .ifEmpty { v.optString("book_id") }
-                .ifEmpty { vid }
-            if (sid.isEmpty()) continue
-            out.add(
-                SeriesCard(
-                    seriesId = sid,
-                    vid = vid,
-                    title = title,
-                    cover = common.optString("cover"),
-                    episodeCount = v.optJSONObject("expand")?.optInt("episode_cnt") ?: 0,
-                    contentType = common.optInt("video_content_type", 1004),
-                ),
-            )
-        }
-        return out
-    }
 
     /**
      * 追更列表（带进度/完结态的扩展形态）——更新提醒的数据源。
-     * 与 [followList] 同端点，多解析 expand 的 latest_watched_vid_index / series_status。
      */
-    fun followUpdates(cursor: String = ""): FollowUpdatePage {
-        if (!App.state.loggedIn) return FollowUpdatePage()
-        val query = JSONArray()
-            .put(JSONArray().put("action_channel").put("9"))
-            .put(JSONArray().put("count").put("20"))
-            .put(JSONArray().put("cursor_str").put(cursor))
-        val text = runCatching {
-            signedGet("/novel/articleapi/relation/get_user_action/v1/", query)
-        }.getOrNull() ?: return FollowUpdatePage()
-        val root = runCatching { JSONObject(text) }.getOrNull() ?: return FollowUpdatePage()
-        if (root.optInt("code", -1) != 0) return FollowUpdatePage()
-        val data = root.optJSONObject("data") ?: return FollowUpdatePage()
-        val info = data.optJSONObject("comment_list_info")
-        val mix = data.optJSONArray("mix_data") ?: JSONArray()
-        val out = mutableListOf<FollowUpdateItem>()
-        for (i in 0 until mix.length()) {
-            val v = mix.optJSONObject(i)?.optJSONObject("video") ?: continue
-            val common = v.optJSONObject("common") ?: continue
-            val sid = v.optString("series_id")
-                .ifEmpty { v.optString("book_id") }
-                .ifEmpty { v.optString("video_id") }
-            if (sid.isEmpty()) continue
-            val expand = v.optJSONObject("expand")
-            out.add(
-                FollowUpdateItem(
-                    seriesId = sid,
-                    title = common.optString("title"),
-                    cover = common.optString("cover"),
-                    episodeCount = expand?.optInt("episode_cnt", 0) ?: 0,
-                    watchedIndex = expand?.optInt("latest_watched_vid_index", 0) ?: 0,
-                    finished = (expand?.optInt("series_status", 0) ?: 0) != 0,
-                ),
-            )
-        }
-        return FollowUpdatePage(
-            items = out,
-            cursor = info?.optString("cursor").orEmpty(),
-            hasMore = info?.optBoolean("has_more", false) ?: false,
-        )
-    }
 
     /**
      * 播放器评论区一页（单集维度）：group_id=vid、group_type=30、
@@ -3746,11 +3624,35 @@ object Api {
         App.state.accountName = pickNickname(j)
         App.state.accountSyncedAt = System.currentTimeMillis()
         App.state.accountSource = "pair"
+        App.state.syncPairCode = code
         // 2026-12-18：换账号（uid 变了）→ 清掉上一账号遗留的本机历史，避免两个账号的历史混在一起
         if (prevUid.isNotBlank() && newUid.isNotBlank() && prevUid != newUid) {
             runCatching { App.state.clearAccountScopedData() }
         }
         return PairResult(App.state.accountName, j.optString("code").ifBlank { code }, App.state.accountUid)
+    }
+
+    fun refreshPairState(): Boolean {
+        if (!App.state.loggedIn) return false
+        if (App.state.accountSource == "pair") {
+            val code = App.state.syncPairCode
+            if (code.isBlank() || !isValidPairCode(code)) return false
+            val text = runCatching { request(pairBase() + "/pair/" + code, null) }.getOrNull() ?: return false
+            val j = runCatching { JSONObject(text) }.getOrNull() ?: return false
+            val cookies = j.optString("cookies")
+            val newUid = j.optString("user_id").ifBlank { j.optString("uid") }
+            if (cookies.isBlank() || cookies == App.state.accountCookies) return false
+            if (newUid.isNotBlank() && App.state.accountUid.isNotBlank() && newUid != App.state.accountUid) return false
+            App.state.accountCookies = cookies
+            if (newUid.isNotBlank()) App.state.accountUid = newUid
+            App.state.accountSyncedAt = System.currentTimeMillis()
+            return true
+        }
+        val uid = App.state.accountUid
+        if (uid.isBlank() || App.state.accountCookies.isBlank()) return false
+        val code = runCatching { pairByUid(uid) }.getOrNull() ?: return false
+        runCatching { pairEnsure(uid, App.state.accountName, App.state.accountCookies, code) }.getOrNull()
+        return true
     }
 
     /** 取某匹配码在服务器存的规范昵称（用于把本机升级前遗留的旧/错用户名刷新成正确昵称）。无则返回 ""。 */
@@ -3805,29 +3707,6 @@ object Api {
         return runCatching { JSONObject(text) }.getOrNull()
     }
 
-    fun followToggle(seriesId: String, on: Boolean): Boolean {
-        if (!App.state.loggedIn) return false
-        val body = JSONObject()
-            .put("action_type", if (on) 34 else 35)
-            .put(
-                "business_param",
-                JSONObject()
-                    .put("book_id", 0)
-                    .put("has_aigc_content", false)
-                    .put("modify_count", 0)
-                    .put(
-                        "shark_param",
-                        JSONObject()
-                            .put("enter_from", "MainFragmentActivity")
-                            .put("page_list", "MainFragmentActivity")
-                            .put("previous_page", ""),
-                    ),
-            )
-            .put("object_id", seriesId)
-            .put("object_type", 10)
-            .toString()
-        return writeOk(signedPost("/novel/articleapi/do_action/v1/", body))
-    }
 
     // ---------------- 清晰度档位 ----------------
 

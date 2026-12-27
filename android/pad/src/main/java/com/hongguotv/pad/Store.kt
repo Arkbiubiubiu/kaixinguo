@@ -19,8 +19,6 @@ import java.io.File
 object Store : AccountState {
 
     const val KEY_FAVORITE = "favorite"
-    const val KEY_LIKE = "like"
-    const val KEY_FOLLOW = "follow"
     const val KEY_RESERVE = "reserve"
     private const val HISTORY_SCHEMA = HistoryRepository.SCHEMA
 
@@ -100,43 +98,6 @@ object Store : AccountState {
         get() = p().getFloat("speed", 1.0f)
         set(v) = p().edit().putFloat("speed", v).apply()
 
-    // ---------------- 追更未读角标（与 PC 同语义） ----------------
-
-    /** 未读更新数：进「追更」页清零，每轮检查有新集就累加。 */
-    var followBadge: Int
-        get() = p().getInt("follow_badge", 0)
-        set(v) = p().edit().putInt("follow_badge", v).apply()
-
-    /**
-     * 一轮更新检查：服务端集数 > 基线 → 未读数 +1 并把基线推到最新；
-     * 第一次见到的剧只记基线（和 PC 的 checkFollowUpdates 同口径，PC 那边落通知列表，
-     * 这里只记数字，够画侧栏角标）。
-     */
-    fun checkFollowUpdates(): Int {
-        if (!loggedIn) return 0
-        val page = Api.followUpdates()
-        if (page.items.isEmpty()) return 0
-        var added = 0
-        page.items.forEach { item ->
-            val key = "fb_${item.seriesId}"
-            val baseline = p().getString(key, null)?.toIntOrNull()
-            if (baseline == null) {
-                p().edit().putString(key, item.episodeCount.toString()).apply()
-                return@forEach
-            }
-            if (item.episodeCount <= baseline) return@forEach
-            p().edit().putString(key, item.episodeCount.toString()).apply()
-            added++
-        }
-        if (added > 0) followBadge = followBadge + added
-        return added
-    }
-
-    /** 追更时立刻把基线记成当前集数（避免「刚追完就报更新」）。 */
-    fun seedFollowBaseline(seriesId: String, episodeCount: Int) {
-        p().edit().putString("fb_$seriesId", episodeCount.toString()).apply()
-    }
-
     var darkTheme: Boolean
         get() = p().getBoolean("dark_theme", true)
         set(v) = p().edit().putBoolean("dark_theme", v).apply()
@@ -190,6 +151,10 @@ object Store : AccountState {
         get() = p().getString("account_source", "").orEmpty()
         set(v) = p().edit().putString("account_source", v).apply()
 
+    override var syncPairCode: String
+        get() = p().getString("sync_pair_code", "").orEmpty()
+        set(v) = p().edit().putString("sync_pair_code", v.trim()).apply()
+
     /**
      * 发码时下发的 `passport_csrf_token`：提交验证码时必须当 cookie 带上，
      * 否则服务端不认这次验证码（表现为「验证码错误」，其实码是对的）。
@@ -225,6 +190,7 @@ object Store : AccountState {
             .remove("account_cookies").remove("account_name").remove("account_uid")
             .remove("account_at").remove("account_source").remove("login_csrf")
             .remove("pair_uid").remove("pair_name").remove("pair_code")
+            .remove("sync_pair_code")
             .apply()
         clearAccountScopedData()
     }
@@ -236,11 +202,6 @@ object Store : AccountState {
     override fun clearAccountScopedData() {
         runCatching { HistoryStore.clearHistory() }   // 含 history / progress_ / pos_ / lastPos
         runCatching { ShelfStore.clearAllShelf() }    // 收藏/点赞/追更/预约 集合、旧版卡片键与预约时间
-        runCatching {
-            val e = p().edit().remove("follow_badge")
-            p().all.keys.filter { it.startsWith("fb_") }.forEach { e.remove(it) }
-            e.apply()
-        }
         runCatching { feedBlockedEntries = emptyList() }
         runCatching { UiMemo.clearAccountScoped() }
         runCatching { FreshHomeBootstrap.clearPending() }

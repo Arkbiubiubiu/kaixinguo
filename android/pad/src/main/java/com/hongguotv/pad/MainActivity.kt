@@ -1,13 +1,9 @@
 package com.hongguotv.pad
 
-import android.Manifest
-import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -41,21 +37,15 @@ class MainActivity : ComponentActivity() {
         /** 仅 debug 用的直达参数（adb am start --es kxg_series … --ei kxg_ep …） */
         var deepSeries: String? = null
         var deepEp: Int = 0
+        var deepPairCode: String? = null
     }
-
-    /**
-     * Android 13+ 运行期通知权限。允许/拒绝都只影响「追更通知能不能弹」，
-     * 绝不拦任何主流程（拒绝后其余功能照常）。字段初始化时必须注册，早于 onCreate。
-     */
-    private val notifPermLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { /* 忽略结果：拒绝也不崩、不拦主流程 */ }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (BuildConfig.DEBUG) {
             intent?.getStringExtra("kxg_series")?.let { deepSeries = it }
             deepEp = intent?.getIntExtra("kxg_ep", 0) ?: 0
+            deepPairCode = intent?.getStringExtra("kxg_pair")
         }
         // 日志同时落盘：电视/平板连不上 adb 时，把 app.log 发回来就能定位问题
         val logFile = java.io.File(filesDir, "app.log")
@@ -80,10 +70,17 @@ class MainActivity : ComponentActivity() {
             }
         }
         Store.init(this)
-        // 追更系统通知：建通知渠道 + 调度周期检查（KEEP 去重），Android13+ 顺带请求通知权限
-        runCatching { FollowNotify.ensureChannel(this) }
-        runCatching { FollowNotifyWorker.schedule(this) }
-        runCatching { window?.decorView?.post { requestNotifPermissionIfNeeded() } }
+        // 取消旧的追更后台任务并清理追更通知渠道（已下线追更）
+        Thread {
+            runCatching {
+                androidx.work.WorkManager.getInstance(this).cancelUniqueWork("follow_notify_periodic")
+            }
+            if (Build.VERSION.SDK_INT >= 26) {
+                runCatching {
+                    (getSystemService(android.app.NotificationManager::class.java))?.deleteNotificationChannel("follow_updates")
+                }
+            }
+        }.apply { isDaemon = true; name = "cleanup-follow-notify" }.start()
         // 启动后后台自动清缓存（VVC 超过 7 天 / 总量超 800MB），不阻塞冷启动
         Thread { runCatching { Store.autoCleanCache(this) } }
             .apply { isDaemon = true; name = "cache-clean" }.start()
@@ -125,15 +122,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Android 13+ 首次运行请求通知权限；拒绝也不崩、不拦主流程。 */
-    private fun requestNotifPermissionIfNeeded() {
-        if (Build.VERSION.SDK_INT < 33) return
-        val granted = ContextCompat.checkSelfPermission(
-            this, Manifest.permission.POST_NOTIFICATIONS
-        ) == PackageManager.PERMISSION_GRANTED
-        if (!granted) runCatching { notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }
-    }
-
     override fun onStart() {
         super.onStart()
         AppLifecycle.inBackground.value = false
@@ -146,6 +134,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { Api.refreshPairState() }
+        }
         lifecycleScope.launch {
             FreshHomeBootstrap.awaitFirstFresh()
             Api.historySyncAsync()

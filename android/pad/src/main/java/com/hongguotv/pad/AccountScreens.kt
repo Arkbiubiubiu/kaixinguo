@@ -72,8 +72,7 @@ import java.util.concurrent.atomic.AtomicLong
 fun AccountScreen(
     onOpen: (String) -> Unit,
     onLogin: () -> Unit,
-    /** 跳到「历史」页并落到指定 tab（0 历史 / 1 收藏 / 2 点赞） */
-    onGoHistory: (Int) -> Unit = {},
+    onOpenFavorite: () -> Unit = {},
 ) {
     val isTv = Store.appContext.packageName.endsWith("nativeapp")
     var syncMsg by remember { mutableStateOf<String?>(null) }
@@ -281,6 +280,7 @@ fun AccountScreen(
             if (!existing.isNullOrBlank()) {
                 shareCode = existing
                 Store.pairCode = existing
+                runCatching { Api.pairEnsure(uid, name, cookies, existing) }
                 return@LaunchedEffect
             }
             val r = ioResult { Api.pairEnsure(uid, name, cookies) }
@@ -348,8 +348,8 @@ fun AccountScreen(
                         )
                         Spacer(Modifier.height(3.dp))
                         Text(
-                            if (Store.loggedIn) "收藏 / 历史 / 追更 都跟着账号走"
-                            else "登录后收藏 / 历史 / 追更 跟着账号走",
+                            if (Store.loggedIn) "收藏 / 历史 都跟着账号走"
+                            else "登录后收藏 / 历史 跟着账号走",
                             color = TextDim,
                             fontSize = if (isTv) 15.sp else 12.sp,
                             lineHeight = if (isTv) 22.sp else 18.sp,
@@ -382,12 +382,8 @@ fun AccountScreen(
                 }
             }
 
-            // 收藏 / 点赞入口（功能入口，保留）
             item {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    PageActionButton("收藏", selected = false) { onGoHistory(1) }
-                    PageActionButton("点赞", selected = false) { onGoHistory(2) }
-                }
+                PageActionButton("收藏", selected = false) { onOpenFavorite() }
             }
 
             // —— 只按登录态二选一；副设备(pair)两块都不显示，只留上面的账号行+退出 ——
@@ -395,7 +391,7 @@ fun AccountScreen(
                 item {
                     SyncCard(
                         title = "在其它设备上同步",
-                        desc = "在需要同步的设备上输入这 6 位码，就能用这个账号看收藏 / 历史 / 追更。",
+                        desc = "在需要同步的设备上输入这 6 位码，就能用这个账号看收藏 / 历史。",
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             AccountCodeField(

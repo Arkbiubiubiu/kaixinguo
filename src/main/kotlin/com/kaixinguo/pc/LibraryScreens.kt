@@ -116,8 +116,6 @@ internal fun HistoryPage(onOpen: (String) -> Unit, onPlay: (String, Int, Long) -
     var filter by remember { mutableStateOf(PageMemo.historyFilter) }
     var confirmClear by remember { mutableStateOf(false) }
     var manageOpen by remember { mutableStateOf(false) }
-    // 与安卓历史页对齐的三个 tab：历史 / 收藏 / 点赞（收藏、点赞复用海报墙）
-    var tab by remember { mutableStateOf(PageMemo.historyTab) }
 
     fun reload() {
         rows = PcStore.history()
@@ -192,25 +190,6 @@ internal fun HistoryPage(onOpen: (String) -> Unit, onPlay: (String, Int, Long) -
 
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
-        // 顶部分类（安卓同款三 tab）：历史 / 收藏 / 点赞
-        Row(
-            Modifier.fillMaxWidth().padding(top = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TabChip("历史", tab == 0) { tab = 0; PageMemo.historyTab = 0 }
-            TabChip("收藏", tab == 1) { tab = 1; PageMemo.historyTab = 1 }
-            TabChip("点赞", tab == 2) { tab = 2; PageMemo.historyTab = 2 }
-        }
-        if (tab != 0) {
-            Spacer(Modifier.height(12.dp))
-            ShelfPage(
-                key = if (tab == 1) "favorite" else "like",
-                onOpen = onOpen,
-                onPlay = { id -> onPlay(id, 1, 0L) },
-            )
-            return@Column
-        }
         // 页头：分组 tab + 搜索 + 管理（旧版 history 顶部那一行）
         Row(
             Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 12.dp),
@@ -308,79 +287,102 @@ internal fun HistoryPage(onOpen: (String) -> Unit, onPlay: (String, Int, Long) -
 }
 
 @Composable
-internal fun ShelfPage(key: String, onOpen: (String) -> Unit, onPlay: (String) -> Unit) {
-    // 收藏/点赞分开缓存：进详情返回不再清空重拉，滚动位置才能保住
-    val cached = if (key == "favorite") PageMemo.favoriteCards else PageMemo.likeCards
-    var cards by remember { mutableStateOf(cached) }
-    var loading by remember { mutableStateOf(cards.isEmpty()) }
+internal fun FavoritePage(onOpen: (String) -> Unit, onPlay: (String) -> Unit, onLogin: () -> Unit = {}) {
+    val scope = rememberCoroutineScope()
+    var cards by remember { mutableStateOf(PageMemo.favoriteCards) }
+    var loading by remember { mutableStateOf(PcStore.loggedIn && cards.isEmpty()) }
     var syncing by remember { mutableStateOf(false) }
+    var loadFailed by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
     var tick by remember { mutableStateOf(0) }
 
-    LaunchedEffect(key, tick, PcStore.loggedIn) {
-        val at = if (key == "favorite") PageMemo.favoriteAt else PageMemo.likeAt
+    LaunchedEffect(tick, PcStore.loggedIn) {
+        if (!PcStore.loggedIn) {
+            cards = emptyList()
+            loading = false
+            return@LaunchedEffect
+        }
         if (tick == 0 && cards.isNotEmpty() &&
-            System.currentTimeMillis() - at < PageMemo.RETURN_TTL_MS
+            System.currentTimeMillis() - PageMemo.favoriteAt < PageMemo.RETURN_TTL_MS
         ) {
-            // 在详情页取消收藏/点赞后返回：按本地集合剔除
-            val ids = PcStore.ids(key).toSet()
-            cards = cards.filter { it.seriesId in ids }
             loading = false
             return@LaunchedEffect
         }
         syncing = tick > 0
         loading = true
-        // 收藏以云端为准：先拉云端（1 跳）；只有未登录/云端失败才回落到本地逐条补详情。
-        // 原实现先对 N 个 id 串行 ensureDetail（每个 1-3 秒），再被云端结果整批覆盖——前面的请求全白做。
-        var list: List<SeriesCard> = emptyList()
-        if (key == "favorite" && PcStore.loggedIn) {
-            list = withContext(Dispatchers.IO) { runCatching { Api.cloudShelf() }.getOrNull() } ?: emptyList()
+        loadFailed = false
+        withContext(Dispatchers.IO) { runCatching { Api.refreshPairState() } }
+        val result = withContext(Dispatchers.IO) { runCatching { Api.cloudShelf() } }
+        result.onSuccess { list ->
+            cards = list
+            PageMemo.favoriteCards = list
+            PageMemo.favoriteAt = System.currentTimeMillis()
+        }.onFailure {
+            loadFailed = cards.isEmpty()
+            if (cards.isNotEmpty()) message = "刷新云端失败，显示当前列表"
         }
-        if (list.isEmpty()) {
-            val ids = PcStore.ids(key)
-            list = withContext(Dispatchers.IO) {
-                ids.mapNotNull { id ->
-                    runCatching { Api.ensureDetail(id) }.getOrNull()?.let { Api.cardOfDetail(it) }
-                }
-            }
-        }
-        cards = list
         loading = false
         syncing = false
-        if (cards.isNotEmpty()) {
-            if (key == "favorite") { PageMemo.favoriteCards = cards; PageMemo.favoriteAt = System.currentTimeMillis() }
-            else { PageMemo.likeCards = cards; PageMemo.likeAt = System.currentTimeMillis() }
-        }
     }
 
     Column(Modifier.fillMaxSize()) {
-        if (key == "favorite") {
-            Row(
-                Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                horizontalArrangement = Arrangement.End,
-            ) {
-                OutlineButton(if (syncing) "刷新中…" else "刷新云端（${cards.size}）") { tick++ }
+        Row(
+            Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("收藏", color = Palette.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            Text("${cards.size} 部", color = Palette.dim, fontSize = 13.sp)
+            Spacer(Modifier.weight(1f))
+            message?.let { Text(it, color = Palette.accent, fontSize = 12.sp, modifier = Modifier.padding(end = 8.dp)) }
+            if (loadFailed && cards.isNotEmpty()) {
+                Text("云端刷新失败", color = Palette.dim, fontSize = 12.sp, modifier = Modifier.padding(end = 6.dp))
             }
+            OutlineButton(if (syncing || loading) "刷新中…" else "刷新云端") { message = null; tick++ }
         }
-        when {
-            loading -> CenterLoading()
-            cards.isEmpty() -> EmptyState(
-                title = if (key == "like") "还没有点赞" else "还没有收藏",
-                hint = if (key == "like") "在播放页点「点赞」，点过赞的剧会出现在这里"
-                else "在详情页点「收藏」就会出现在这里",
-                icon = if (key == "like") Icons.Filled.Favorite else Icons.Filled.Star,
-            )
-            else -> PosterGrid(
-                cards = cards,
-                scrollState = PageMemo.shelfScroll,
-                onOpen = { onOpen(it.seriesId) },
-                onPlay = { onPlay(it.seriesId) },
-                onCollect = { c ->
-                    val was = PcStore.contains(key, c.seriesId)
-                    PcStore.toggle(key, c.seriesId)
-                    if (was) cards = cards.filterNot { it.seriesId == c.seriesId }
-                },
-                coverBadge = { if (it.episodeCount > 0) "${it.episodeCount} 集" else null },
-            )
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            when {
+                !PcStore.loggedIn -> EmptyState(
+                    title = "登录后才能同步云端收藏",
+                    hint = "可在「我的」输入匹配码同步或手机号登录",
+                    icon = Icons.Filled.Star,
+                    actionLabel = "去登录",
+                    onAction = onLogin,
+                )
+                loading -> CenterLoading()
+                cards.isEmpty() && loadFailed -> EmptyState(
+                    title = "收藏没加载出来",
+                    hint = "请检查网络后点右上角「刷新云端」重试",
+                    icon = Icons.Filled.Star,
+                )
+                cards.isEmpty() -> EmptyState(
+                    title = "还没有收藏",
+                    hint = "在详情页点「收藏」就会出现在这里",
+                    icon = Icons.Filled.Star,
+                )
+                else -> PosterGrid(
+                    cards = cards,
+                    scrollState = PageMemo.shelfScroll,
+                    onOpen = { onOpen(it.seriesId) },
+                    onPlay = { onPlay(it.seriesId) },
+                    onCollect = { c ->
+                        val target = !PcStore.contains("favorite", c.seriesId)
+                        scope.launch {
+                            val ok = FavoriteActions.set(c.seriesId, target)
+                            if (ok) {
+                                cards = if (target) (listOf(c) + cards).distinctBy { it.seriesId }
+                                    else cards.filterNot { it.seriesId == c.seriesId }
+                                PageMemo.favoriteCards = cards
+                                message = if (target) "已加入收藏" else "已取消收藏"
+                            } else {
+                                message = "操作失败，请检查网络后重试"
+                            }
+                        }
+                    },
+                    collectLabel = { c -> if (PcStore.contains("favorite", c.seriesId)) "取消收藏" else "收藏" },
+                    coverBadge = { if (it.episodeCount > 0) "${it.episodeCount} 集" else null },
+                )
+            }
         }
     }
 }
@@ -457,180 +459,6 @@ internal fun HistoryRow(
             Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Palette.accent, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(8.dp))
             Text("继续播放", color = Palette.accent, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-        }
-    }
-}
-
-// ---------------------------------------------------------------- 追更（追更的剧 / 更新提醒）
-
-@Composable
-internal fun FollowsPage(
-    onOpen: (String) -> Unit,
-    onPlay: (String) -> Unit,
-    onPlayEp: (String, Int) -> Unit = { id, _ -> onPlay(id) },
-    onLogin: () -> Unit = {},
-) {
-    var tab by remember { mutableStateOf(PageMemo.followTab) }
-    var cards by remember { mutableStateOf(PageMemo.followCards) }
-    var loading by remember { mutableStateOf(cards.isEmpty()) }
-    var error by remember { mutableStateOf<String?>(null) }
-    // 更新提醒（本地通知：服务端集数 vs 本地基线，旧版 follow_service 同口径）
-    var notices by remember { mutableStateOf(PcStore.followNotices()) }
-    var checking by remember { mutableStateOf(false) }
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
-
-    LaunchedEffect(Unit) {
-        if (cards.isNotEmpty() &&
-            System.currentTimeMillis() - PageMemo.followAt < PageMemo.RETURN_TTL_MS
-        ) {
-            loading = false
-            return@LaunchedEffect
-        }
-        loading = true
-        val result = withContext(Dispatchers.IO) { runCatching { Api.followList() } }
-        cards = result.getOrDefault(emptyList())
-        error = result.exceptionOrNull()?.message
-        loading = false
-        if (cards.isNotEmpty()) {
-            PageMemo.followCards = cards
-            PageMemo.followAt = System.currentTimeMillis()
-        }
-    }
-
-    fun refreshNotices() { notices = PcStore.followNotices() }
-
-    Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
-        Row(
-            Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TabChip("追更的剧", tab == 0) { tab = 0; PageMemo.followTab = 0 }
-            Spacer(Modifier.width(8.dp))
-            val unread = notices.count { !it.optBoolean("read", false) }
-            TabChip(if (unread > 0) "更新提醒 $unread" else "更新提醒", tab == 1) { tab = 1; PageMemo.followTab = 1 }
-            if (tab == 1) {
-                Spacer(Modifier.weight(1f))
-                SecondaryButton(if (checking) "检查中…" else "检查更新", icon = Icons.Filled.Refresh) {
-                    if (checking) return@SecondaryButton
-                    checking = true
-                    scope.launch {
-                        withContext(Dispatchers.IO) { runCatching { PcStore.checkFollowUpdates() } }
-                        refreshNotices()
-                        checking = false
-                    }
-                }
-                if (notices.isNotEmpty()) {
-                    Spacer(Modifier.width(8.dp))
-                    SecondaryButton("全部已读") { PcStore.markAllNoticesRead(); refreshNotices() }
-                    Spacer(Modifier.width(8.dp))
-                    SecondaryButton("清空") { PcStore.clearNotices(); refreshNotices() }
-                }
-            }
-        }
-        Box(Modifier.fillMaxSize()) {
-            when {
-                tab == 1 -> NoticesList(
-                    notices = notices,
-                    onRead = { id -> PcStore.markNoticeRead(id); refreshNotices() },
-                    onPlay = { n ->
-                        val sid = n.optString("seriesId")
-                        val ep = n.optInt("episode", 0)
-                        PcStore.markNoticeRead(n.optLong("id", -1L)); refreshNotices()
-                        if (ep > 0) onPlayEp(sid, ep) else onPlay(sid)
-                    },
-                )
-                loading -> CenterLoading()
-                cards.isEmpty() && error != null -> CenterMessage("加载失败：$error")
-                !PcStore.loggedIn -> EmptyState(
-                    title = "登录后才能同步追更",
-                    hint = "追更跟着账号走：登录后在这里看更新，也可以在任意设备用匹配码同步",
-                    icon = FollowsEmptyIcon,
-                    actionLabel = "手机号登录",
-                    onAction = onLogin,
-                )
-                cards.isEmpty() -> EmptyState(
-                    title = "还没有追更的剧",
-                    hint = "在详情页点「追更」，有新集时会出现在这里",
-                    icon = FollowsEmptyIcon,
-                )
-                else -> PosterGrid(
-                    cards = cards,
-                    scrollState = PageMemo.followScroll,
-                    onOpen = { onOpen(it.seriesId) },
-                    onPlay = { onPlay(it.seriesId) },
-                    onCollect = { PcStore.toggle("favorite", it.seriesId) },
-                    modifier = Modifier.fillMaxSize(),
-                    coverBadge = { c -> if (c.episodeCount > 0) "${c.episodeCount} 集" else null },
-                    tagsLine = { c -> c.tags.take(3).joinToString(" ").takeIf { it.isNotBlank() } },
-                )
-            }
-        }
-    }
-}
-
-/** 更新提醒列表（旧版「更新提醒」tab：未读点 + 标题 + 详情 + 相对时间，点=已读+起播）。 */
-@Composable
-internal fun NoticesList(
-    notices: List<org.json.JSONObject>,
-    onRead: (Long) -> Unit,
-    onPlay: (org.json.JSONObject) -> Unit,
-) {
-    if (notices.isEmpty()) {
-        EmptyState(
-            title = "还没有更新提醒",
-            hint = "追更的剧有新集时会在这里提醒你；也可点「检查更新」立即查",
-            icon = FollowsEmptyIcon,
-        )
-        return
-    }
-    androidx.compose.foundation.lazy.LazyColumn(
-        Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 24.dp),
-    ) {
-        items(notices.size, key = { i -> notices[i].optString("id").ifEmpty { "n$i" } }) { i ->
-            val n = notices[i]
-            val read = n.optBoolean("read", false)
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                    .background(Palette.panel)
-                    .border(1.dp, Palette.line, RoundedCornerShape(12.dp))
-                    .clickable { onPlay(n) }
-                    .padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    Icons.Filled.NotificationsActive,
-                    contentDescription = null,
-                    tint = if (read) Palette.dim else Palette.accent,
-                    modifier = Modifier.size(20.dp),
-                )
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            n.optString("title"),
-                            color = Palette.text,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                        if (!read) {
-                            Spacer(Modifier.width(8.dp))
-                            Box(
-                                Modifier.size(7.dp).clip(RoundedCornerShape(50))
-                                    .background(Palette.accent),
-                            )
-                        }
-                    }
-                    Text(n.optString("detail"), color = Palette.dim, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(historyDate(n.optLong("at", 0L)), color = Palette.faint, fontSize = 11.sp)
-                }
-                Spacer(Modifier.width(12.dp))
-                PrimaryButton("播放", Icons.Filled.PlayArrow) { onPlay(n) }
-            }
         }
     }
 }
@@ -858,6 +686,7 @@ internal fun MinePage(onOpen: (String) -> Unit, onPlay: (String) -> Unit, onLogi
                     }
                     if (uid.isBlank()) error("缺少用户信息，请重新登录")
                     runCatching { Api.pairByUid(uid) }.getOrNull()
+                        ?.also { Api.pairEnsure(uid, PcStore.accountName, PcStore.accountCookies, it) }
                         ?: Api.pairEnsure(uid, PcStore.accountName, PcStore.accountCookies)
                 }.getOrNull()
             }
@@ -913,8 +742,8 @@ internal fun MinePage(onOpen: (String) -> Unit, onPlay: (String) -> Unit, onLogi
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    if (loggedIn) "收藏 / 历史 / 追更 都跟着账号走"
-                    else "登录后收藏 / 历史 / 追更 跟着账号走",
+                    if (loggedIn) "收藏 / 历史 都跟着账号走"
+                    else "登录后收藏 / 历史 跟着账号走",
                     color = Palette.dim, fontSize = 12.sp,
                 )
             }
@@ -945,7 +774,7 @@ internal fun MinePage(onOpen: (String) -> Unit, onPlay: (String) -> Unit, onLogi
                     Text("在其它设备上同步", color = Palette.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "在需要同步的设备上输入这 6 位码，就能用这个账号看收藏 / 历史 / 追更。",
+                        "在需要同步的设备上输入这 6 位码，就能用这个账号看收藏 / 历史。",
                         color = Palette.dim, fontSize = 12.sp, lineHeight = 18.sp,
                     )
                 }

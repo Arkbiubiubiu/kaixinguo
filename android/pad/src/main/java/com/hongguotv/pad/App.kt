@@ -71,8 +71,7 @@ import androidx.compose.foundation.Canvas
 private class NavItem(val label: String, val icon: ImageVector?, val custom: String?, val screen: Screen)
 
 /**
- * 左侧导航（与原版一致）：收藏/点赞收进「历史」页的三个 tab，
- * 预约收进「追更」页的两个 tab，导航栏只保留入口，不再各占一项。
+ * 左侧导航：历史与收藏独立入口，追更/点赞已取消，预约保留。
  */
 private val navItems = listOf(
     NavItem("推荐", Icons.Filled.Home, null, Screen.Home),
@@ -82,8 +81,7 @@ private val navItems = listOf(
     NavItem("排行榜", null, "rank", Screen.Rank),
     NavItem("新剧", null, "new", Screen.NewDrama),
     NavItem("历史", null, "history", Screen.History),
-    NavItem("追更", Icons.Filled.Notifications, null, Screen.Follow),
-    // 追更 / 预约是两个功能：追更看「更新到第几集」，预约看「已上线 / 待上线」
+    NavItem("收藏", Icons.Filled.Star, null, Screen.Favorite),
     NavItem("预约", null, "reserve", Screen.Reserve),
     // 「我的」与 PC 同名同义（PC 的我的页 = 账户 + 收藏/点赞 + 登录入口）；
     // TV 因登录方式不同额外含设备配对码，但命名与入口位置对齐 PC。
@@ -125,20 +123,6 @@ fun App() {
     }
     // 打赏弹窗：侧栏「打赏」入口，纯展示不接支付，不进路由栈
     var donateOpen by remember { mutableStateOf(false) }
-    // 追更未读角标：启动查一次，之后每 20 分钟一轮（与 PC 同周期）；进「追更」页清零
-    var unreadFollow by remember { mutableStateOf(Store.followBadge) }
-    LaunchedEffect(Unit) {
-        FreshHomeBootstrap.awaitFirstFresh()
-        while (true) {
-            if (Store.loggedIn) {
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    runCatching { Store.checkFollowUpdates() }
-                }
-                unreadFollow = Store.followBadge
-            }
-            kotlinx.coroutines.delay(20 * 60 * 1000L)
-        }
-    }
     if (donateOpen) DonateDialog { donateOpen = false }
     val current = stack.last()
 
@@ -162,6 +146,12 @@ fun App() {
         if (BuildConfig.DEBUG) {
             val sid = MainActivity.deepSeries
             val ep = MainActivity.deepEp
+            val pair = MainActivity.deepPairCode
+            MainActivity.deepPairCode = null
+            if (!pair.isNullOrEmpty()) {
+                val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { Api.pairFetch(pair) } }
+                Log.d("PairDebug", "auto pairFetch ok=${r.isSuccess} err=${r.exceptionOrNull()?.message}")
+            }
             if (!sid.isNullOrEmpty()) {
                 MainActivity.deepSeries = null
                 kotlinx.coroutines.delay(600)
@@ -343,10 +333,6 @@ fun App() {
             while (stack.size > 1) stack.removeAt(stack.lastIndex)
             stack[0] = screen
             // 进「追更」即视为已读：角标清零（与 PC 读通知同语义）
-            if (screen is Screen.Follow) {
-                Store.followBadge = 0
-                unreadFollow = 0
-            }
             if (railLockable) {
                 // TV：进板块 = 锁侧栏 + 焦点送进内容区（遥控器没有"点"，必须自动送焦点）
                 railLocked = true
@@ -383,7 +369,6 @@ fun App() {
             },
     ) {
         NavRail(
-            followBadge = unreadFollow,
             // 侧栏高亮和「当前分类」的焦点入口，都要跟着**栈底那一页**走。
             // 传栈顶的话，进了详情页就没有任何一项是「当前分类」：
             // 红底高亮消失、焦点入口也没挂在任何项上 —— 从内容区往左退回来就掉进空里。
@@ -567,29 +552,11 @@ fun App() {
                     // 历史行带云端集内秒数 → 交给播放器起播时续上（跨端进度）
                     onPlay = { id, index, startMs -> push(Screen.Play(id, index, startMs)) },
                 )
-                is Screen.Favorite -> RecordsScreen(
-                    initialTab = 1,
+                is Screen.Favorite -> FavoriteScreen(
                     onOpen = { push(Screen.Detail(it)) },
-                    onPlay = { id, index, startMs -> push(Screen.Play(id, index, startMs)) },
-                )
-                is Screen.Like -> RecordsScreen(
-                    initialTab = 2,
-                    onOpen = { push(Screen.Detail(it)) },
-                    onPlay = { id, index, startMs -> push(Screen.Play(id, index, startMs)) },
-                )
-                is Screen.Follow -> FollowReserveScreen(
-                    0,
-                    onOpen = { push(Screen.Detail(it)) },
-                    onPlay = { id ->
-                        val row = Store.history().firstOrNull { it.optString("seriesId") == id }
-                        val ep = (row?.optInt("episode", 0) ?: 0).coerceAtLeast(1)
-                        val pos = row?.optLong("positionMs", 0L) ?: 0L
-                        push(Screen.Play(id, ep, pos))
-                    },
                     onLogin = { push(Screen.Login) },
                 )
-                is Screen.Reserve -> FollowReserveScreen(
-                    1,
+                is Screen.Reserve -> ReserveScreen(
                     onOpen = { push(Screen.Detail(it)) },
                     onPlay = { id ->
                         val row = Store.history().firstOrNull { it.optString("seriesId") == id }
@@ -602,7 +569,7 @@ fun App() {
                 is Screen.Account -> AccountScreen(
                     onOpen = { push(Screen.Detail(it)) },
                     onLogin = { push(Screen.Login) },
-                    onGoHistory = { t -> UiMemo.recordsTab = t; push(Screen.History) },
+                    onOpenFavorite = { push(Screen.Favorite) },
                 )
                 is Screen.Login -> LoginScreen(onDone = { back() })
                 is Screen.Settings -> SettingsScreen()
@@ -646,8 +613,6 @@ private fun NavRail(
     entryFocus: FocusRequester? = null,
     /** false = 侧栏不接收焦点（压栈页期间）。见 App() 里的调用。 */
     enabled: Boolean = true,
-    /** 「追更」项右上角的未读数（0 = 不显示） */
-    followBadge: Int = 0,
     /** 侧栏上按右键：不切板块（用户要求），但要把焦点送进内容区，否则按了没反应 */
     onRight: () -> Unit = {},
 ) {
@@ -726,30 +691,10 @@ private fun NavRail(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
-                Box {
-                    if (item.custom != null) {
-                        RailIcon(item.custom, iconTint)
-                    } else {
-                        Icon(item.icon!!, contentDescription = null, tint = iconTint, modifier = Modifier.size(18.dp))
-                    }
-                    // 「追更」未读角标：红底白字，>99 显示 99+
-                    if (item.screen is Screen.Follow && followBadge > 0) {
-                        Box(
-                            Modifier
-                                .align(Alignment.TopEnd)
-                                .offset(x = 10.dp, y = (-6).dp)
-                                .clip(RoundedCornerShape(50))
-                                .background(Color(0xFFE5484D))
-                                .padding(horizontal = 4.dp, vertical = 1.dp),
-                        ) {
-                            Text(
-                                if (followBadge > 99) "99+" else "$followBadge",
-                                color = Color.White,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                    }
+                if (item.custom != null) {
+                    RailIcon(item.custom, iconTint)
+                } else {
+                    Icon(item.icon!!, contentDescription = null, tint = iconTint, modifier = Modifier.size(18.dp))
                 }
                 Spacer(Modifier.height(4.dp))
                 Text(

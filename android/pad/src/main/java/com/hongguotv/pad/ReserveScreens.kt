@@ -85,72 +85,32 @@ import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
-@OptIn(ExperimentalCoroutinesApi::class)
 @Composable
-fun FollowReserveScreen(
-    initialMode: Int,
-    onOpen: (String) -> Unit,
-    onPlay: (String) -> Unit = {},
-    onLogin: () -> Unit = {},
-) {
-    val mode = initialMode
-    // 只保留 tab/搜索词；追更和预约卡片每次进入都重新从账号拉取。
-    val cards = remember(mode) { mutableStateListOf<SeriesCard>() }
-    var loading by remember(mode) { mutableStateOf(true) }
-    var error by remember(mode) { mutableStateOf<String?>(null) }
-    // 失败后点「重新加载」用：自增一次就重新拉一遍
-    var reload by remember(mode) { mutableStateOf(0) }
-    // 0 = 第一个 tab（追更的剧 / 已上线），1 = 第二个（更新提醒 / 待上线）
-    var tab by remember(mode) { mutableStateOf(if (mode == 0) UiMemo.followTab else UiMemo.reserveTab) }
-    var query by remember(mode) { mutableStateOf(if (mode == 0) UiMemo.followQuery else UiMemo.reserveQuery) }
+fun ReserveScreen(onOpen: (String) -> Unit, onPlay: (String) -> Unit = {}, onLogin: () -> Unit = {}) {
+    val cards = remember { mutableStateListOf<SeriesCard>() }
+    var loading by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var reload by remember { mutableStateOf(0) }
+    var tab by remember { mutableStateOf(UiMemo.reserveTab) }
+    var query by remember { mutableStateOf(UiMemo.reserveQuery) }
     val scope = rememberCoroutineScope()
     val isTv = Store.appContext.packageName.endsWith("nativeapp")
 
-    LaunchedEffect(mode, reload) {
+    LaunchedEffect(reload) {
         cards.clear()
         error = null
         loading = true
         if (!Store.loggedIn) {
-            error = if (mode == 0) "追更跟着账号走，请先到「我的」用手机号登录"
-            else "预约跟着账号走，请先到「我的」用手机号登录"
+            error = "预约跟着账号走，请先到「我的」登录"
             loading = false
             return@LaunchedEffect
         }
-        val (result, remoteHistory) = coroutineScope {
-            val list = async {
-                runInterruptible(Dispatchers.IO) {
-                    runCatching { if (mode == 0) Api.followList() else Api.reserveList() }
-                }
-            }
-            val history = async {
-                withTimeoutOrNull(10_000L) {
-                    runInterruptible(Dispatchers.IO) {
-                        runCatching { Api.officialHistory(1) }.getOrNull()
-                    }
-                }
-            }
-            list.await() to history.await()
-        }
-        remoteHistory?.takeIf { it.isNotEmpty() }?.let { Store.mergeHistory(it) }
-        result.onSuccess { fresh ->
-            cards.clear()
-            cards.addAll(fresh)
-            error = null
-        }
-        result.onFailure {
-            error = if (mode == 0) "追更列表没加载出来" else "预约列表没加载出来"
-        }
+        runInterruptible(Dispatchers.IO) { runCatching { Api.reserveList() } }
+            .onSuccess { fresh -> cards.addAll(fresh) }
+            .onFailure { error = "预约列表没加载出来" }
         loading = false
     }
 
-    // 追更：未看集数 > 0 的算「有更新」；预约：按 is_online 分两栏
-    fun unseen(card: SeriesCard): Int {
-        val total = card.episodeCount
-        if (total <= 0) return 0
-        return (total - Store.progress(card.seriesId)).coerceAtLeast(0)
-    }
-
-    // 待上线行直接取消预约（写后校验 Ok 才从列表移除；失败保留）
     fun cancelReserveOne(id: String) {
         scope.launch {
             val ok = runInterruptible(Dispatchers.IO) {
@@ -163,21 +123,10 @@ fun FollowReserveScreen(
         }
     }
 
-    val updates = cards.filter { unseen(it) > 0 }
     val online = cards.filter { !it.upcoming }
-    // 待上线：按本机记录的预约时间倒序（最近预约的排最前）；无时间记录(旧预约)稳定排在后
     val upcoming = cards.filter { it.upcoming }.sortedByDescending { Store.reserveTimeOf(it.seriesId) }
-    val pool = when {
-        mode == 0 && tab == 0 -> cards
-        mode == 0 -> updates
-        tab == 0 -> online
-        else -> upcoming
-    }
-    val shown = if (mode == 1 && query.isNotBlank()) {
-        pool.filter { it.title.contains(query.trim(), ignoreCase = true) }
-    } else {
-        pool
-    }
+    val pool = if (tab == 0) online else upcoming
+    val shown = if (query.isNotBlank()) pool.filter { it.title.contains(query.trim(), ignoreCase = true) } else pool
 
     Column(Modifier.fillMaxSize()) {
         var managing by remember { mutableStateOf(false) }
@@ -188,9 +137,8 @@ fun FollowReserveScreen(
         val selectAllFocus = remember { FocusRequester() }
         LaunchedEffect(managing) {
             if (!isTv) return@LaunchedEffect
-            if (managing) {
-                runCatching { selectAllFocus.requestFocus() }
-            } else if (restoreManageFocus) {
+            if (managing) runCatching { selectAllFocus.requestFocus() }
+            else if (restoreManageFocus) {
                 restoreManageFocus = false
                 runCatching { manageFocus.requestFocus() }
             }
@@ -199,22 +147,16 @@ fun FollowReserveScreen(
             Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // 与 PC 一致不显示页面大标题（导航位置由左侧栏高亮表达）
             Spacer(Modifier.weight(1f))
-            if (mode == 1 && !isTv) {
-                // 预约页带搜索（对齐 Windows：搜索预约的剧）
+            if (!isTv) {
                 BasicTextField(
                     value = query,
-                    onValueChange = { query = it; if (mode == 0) UiMemo.followQuery = it else UiMemo.reserveQuery = it },
+                    onValueChange = { query = it; UiMemo.reserveQuery = it },
                     textStyle = TextStyle(color = TextMain, fontSize = 14.sp),
                     cursorBrush = SolidColor(Red),
                     singleLine = true,
-                    modifier = Modifier
-                        .width(260.dp)
-                        .height(36.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(PanelHi)
-                        .padding(horizontal = 14.dp),
+                    modifier = Modifier.width(260.dp).height(36.dp)
+                        .clip(RoundedCornerShape(18.dp)).background(PanelHi).padding(horizontal = 14.dp),
                     decorationBox = { inner ->
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) {
                             if (query.isEmpty()) Text("搜索预约的剧", color = TextDim, fontSize = 13.sp)
@@ -225,25 +167,16 @@ fun FollowReserveScreen(
             }
         }
 
-        // tab 条：追更（追更的剧 / 更新提醒）；预约（已上线 N / 待上线 N）
         Row(
             Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            val tabs = if (mode == 0) {
-                listOf("追更的剧 ${cards.size}", "更新提醒 ${updates.size}")
-            } else {
-                listOf("已上线 ${online.size}", "待上线 ${upcoming.size}")
-            }
-            tabs.forEachIndexed { i, label ->
+            listOf("已上线 ${online.size}", "待上线 ${upcoming.size}").forEachIndexed { i, label ->
                 val sel = tab == i
                 ListPillButton(
                     text = label,
-                    onClick = {
-                        tab = i
-                        if (mode == 0) UiMemo.followTab = i else UiMemo.reserveTab = i
-                    },
+                    onClick = { tab = i; UiMemo.reserveTab = i },
                     fillColor = if (sel) Red else PanelHi,
                     contentColor = if (sel) Color.White else TextDim,
                     fontWeight = if (sel) FontWeight.Medium else FontWeight.Normal,
@@ -271,30 +204,16 @@ fun FollowReserveScreen(
                     )
                 }
             } else {
-                ListChip(
-                    "全选",
-                    selected = picked.size == shown.size && shown.isNotEmpty(),
-                    modifier = Modifier.focusRequester(selectAllFocus),
-                ) {
+                ListChip("全选", selected = picked.size == shown.size && shown.isNotEmpty(), modifier = Modifier.focusRequester(selectAllFocus)) {
                     picked = if (picked.size == shown.size) emptySet() else shown.map { it.seriesId }.toSet()
                 }
-                ListChip(
-                    if (busy) "处理中…" else if (mode == 0) "取消追更 ${picked.size}" else "取消预约 ${picked.size}",
-                    selected = picked.isNotEmpty(),
-                ) {
+                ListChip(if (busy) "处理中…" else "取消预约 ${picked.size}", selected = picked.isNotEmpty()) {
                     if (picked.isEmpty() || busy) return@ListChip
                     val ids = picked.toList()
                     busy = true
                     scope.launch {
-                        // 逐条取消并**校验结果**（后台已做"写后重拉确认"）；失败的不从列表移除，避免假取消
                         val failed = runInterruptible(Dispatchers.IO) {
-                            ids.filter { id ->
-                                val ok = runCatching {
-                                    if (mode == 0) ShelfRepository.toggle(ShelfKind.Follow, id, false)
-                                    else ShelfRepository.toggle(ShelfKind.Reserve, id, false)
-                                }.getOrDefault(false)
-                                !ok
-                            }.toSet()
+                            ids.filter { id -> !runCatching { ShelfRepository.toggle(ShelfKind.Reserve, id, false) }.getOrDefault(false) }.toSet()
                         }
                         cards.removeAll { it.seriesId in picked && it.seriesId !in failed }
                         picked = emptySet()
@@ -305,11 +224,7 @@ fun FollowReserveScreen(
                 }
                 ListPillButton(
                     text = "取消",
-                    onClick = {
-                        restoreManageFocus = true
-                        managing = false
-                        picked = emptySet()
-                    },
+                    onClick = { restoreManageFocus = true; managing = false; picked = emptySet() },
                     fillColor = if (isTv) Panel else Color.Transparent,
                     contentColor = TextDim,
                     padHeight = null,
@@ -323,158 +238,65 @@ fun FollowReserveScreen(
 
         when {
             loading -> ListStatusBox(loading = true, error = null)
-            // 未登录单独一屏：以前只显示「请先去登录」+「重新加载」，点多少次都还是同一句，
-            // 也不给入口 —— 用户以为功能坏了。
             !Store.loggedIn -> Column(
                 Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text(
-                    if (mode == 0) "登录后才能同步追更" else "登录后才能同步预约",
-                    color = TextMain,
-                    fontSize = if (isTv) 20.sp else 16.sp,
-                    fontWeight = FontWeight.Medium,
-                )
-                Spacer(Modifier.height(if (isTv) 12.dp else 8.dp))
-                Text(
-                    if (Store.appContext.packageName.endsWith("nativeapp"))
-                        "在「我的」用手机扫码配对，或直接在这里登录"
-                    else "在「我的」用手机号登录，或直接在这里登录",
-                    color = TextDim,
-                    fontSize = if (isTv) 15.sp else 13.sp,
-                )
+                Text("登录后才能同步预约", color = TextMain, fontSize = if (isTv) 20.sp else 16.sp, fontWeight = FontWeight.Medium)
                 Spacer(Modifier.height(if (isTv) 24.dp else 16.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ListPillButton(
-                        text = "去登录",
-                        onClick = onLogin,
-                        fillColor = Color(0x14FF4D4F),
-                        contentColor = Red,
-                        borderColor = Color(0x80FF4D4F),
-                        fontWeight = FontWeight.Medium,
-                        padHeight = null,
-                        padPadH = 16.dp,
-                        padPadV = 9.dp,
-                        padFontSize = 13.sp,
-                        tvPadH = 26.dp,
-                    )
-                }
+                ListPillButton(text = "去登录", onClick = onLogin, fillColor = Color(0x14FF4D4F), contentColor = Red)
             }
-            shown.isEmpty() && error != null -> ListStatusBox(
-                loading = false,
-                error = error,
-                retryText = "重新加载",
-                onRetry = { loading = true; reload++ },
-            )
+            shown.isEmpty() && error != null -> ListStatusBox(loading = false, error = error, retryText = "重新加载", onRetry = { loading = true; reload++ })
             shown.isEmpty() -> ListStatusBox(
                 loading = false,
                 error = if (cards.isEmpty()) error else null,
                 empty = true,
-                emptyText = when {
-                    mode == 0 && tab == 1 -> "追的剧有新集数时会出现在这里"
-                    mode == 0 -> "在剧集详情页点「追更」，这部剧更新时会出现在这里"
-                    tab == 1 -> "在待上线的剧详情页点「预约」，上线前后都会出现在这里"
-                    else -> "预约的剧上线后会出现在这里"
-                },
+                emptyText = if (tab == 1) "在待上线的剧详情页点「预约」，上线前后都会出现在这里" else "预约的剧上线后会出现在这里",
             )
             else -> LazyColumn(
                 Modifier.fillMaxSize(),
-                state = UiMemo.followList,
+                state = UiMemo.reserveList,
                 contentPadding = PaddingValues(start = 24.dp, end = 24.dp, bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 listItems(shown, key = { it.seriesId + it.title }) { card ->
-                    // 管理态：整行变成可选的条目（不显示播放/详情，避免误点）
                     if (managing) {
                         val sel = card.seriesId in picked
                         var rowFocused by remember(card.seriesId) { mutableStateOf(false) }
                         val rowShape = RoundedCornerShape(12.dp)
                         Row(
-                            Modifier
-                                .fillMaxWidth()
+                            Modifier.fillMaxWidth()
                                 .onFocusChanged { rowFocused = it.isFocused }
                                 .clip(rowShape)
                                 .background(if (sel) Color(0x33FF3B47) else Panel)
-                                .then(
-                                    if (isTv && rowFocused) {
-                                        Modifier.border(2.dp, Color.White, rowShape)
-                                    } else {
-                                        Modifier
-                                    },
-                                )
-                                .clickable {
-                                    picked = if (sel) picked - card.seriesId else picked + card.seriesId
-                                }
-                                .padding(
-                                    horizontal = if (isTv) 18.dp else 16.dp,
-                                    vertical = if (isTv) 12.dp else 10.dp,
-                                ),
+                                .then(if (isTv && rowFocused) Modifier.border(2.dp, Color.White, rowShape) else Modifier)
+                                .clickable { picked = if (sel) picked - card.seriesId else picked + card.seriesId }
+                                .padding(horizontal = if (isTv) 18.dp else 16.dp, vertical = if (isTv) 12.dp else 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            // 封面必须留着：只看标题很难判断是哪部剧（同一部剧常有多个季/合集）
-                            Box(
-                                Modifier
-                                    .width(if (isTv) 56.dp else 48.dp)
-                                    .aspectRatio(0.72f)
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(CoverPlaceholder),
-                            ) {
-                                AsyncImage(
-                                    model = card.cover,
-                                    contentDescription = card.title,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
+                            Box(Modifier.width(if (isTv) 56.dp else 48.dp).aspectRatio(0.72f).clip(RoundedCornerShape(6.dp)).background(CoverPlaceholder)) {
+                                AsyncImage(model = card.cover, contentDescription = card.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                             }
                             Spacer(Modifier.width(14.dp))
-                            Text(
-                                card.title,
-                                color = TextMain,
-                                fontSize = if (isTv) 18.sp else 15.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Text(
-                                if (sel) "已选" else "选择",
-                                color = if (sel) Red else TextDim,
-                                fontSize = if (isTv) 16.sp else 12.sp,
-                            )
+                            Text(card.title, color = TextMain, fontSize = if (isTv) 18.sp else 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                            Text(if (sel) "已选" else "选择", color = if (sel) Red else TextDim, fontSize = if (isTv) 16.sp else 12.sp)
                         }
                         return@listItems
                     }
-                    val total = card.episodeCount
-                    val seen = Store.progress(card.seriesId)
-                    val left = if (unseen(card) > 0) unseen(card) else 0
-                    // 第一行：共 N 集 · 连载中/已完结；第二行：看到 X/Y 集 或 N 集未看
                     val line1 = listOfNotNull(
-                        total.takeIf { it > 0 }?.let { "共 $it 集" },
-                        if (mode == 0) (if (card.upcoming) "连载中" else "已完结") else null,
-                        // playText 本身已经带单位（热度/播放），这里不再拼后缀
-                    card.playText.takeIf { mode == 1 && it.isNotBlank() },
-                    ).joinToString(" · ").ifBlank {
-                        // 待上线的剧没有集数也没有播放量，至少给一句状态，别让行里空着
-                        if (mode == 1 && card.upcoming) "待上线 · 可预约" else null
-                    }
-                    val line2 = when {
-                        mode == 1 -> card.tags.take(2).joinToString(" · ").ifBlank { null }
-                        total <= 0 -> null
-                        seen <= 0 -> "还没开始看"
-                        left > 0 -> "看到 $seen / $total 集 · $left 集未看"
-                        else -> "看到 $seen / $total 集 · 已追平"
-                    }
+                        card.episodeCount.takeIf { it > 0 }?.let { "共 $it 集" },
+                        card.playText.takeIf { it.isNotBlank() },
+                    ).joinToString(" · ").ifBlank { if (card.upcoming) "待上线 · 可预约" else null }
                     LibraryRow(
                         card = card,
                         line1 = line1,
-                        line2 = line2,
-                        // 已上线才给播放；待上线只能进详情预约
-                        playable = mode == 0 || !card.upcoming,
+                        line2 = card.tags.take(2).joinToString(" · ").ifBlank { null },
+                        playable = !card.upcoming,
                         onPlay = { onPlay(card.seriesId) },
                         onDetail = { onOpen(card.seriesId) },
-                        reserveState = card.reserved ||
-                            (!Store.loggedIn && Store.contains(Store.KEY_RESERVE, card.seriesId)),
-                        onToggleReserve = if (mode == 1 && card.upcoming) ({ cancelReserveOne(card.seriesId) }) else null,
+                        reserveState = card.reserved || (!Store.loggedIn && Store.contains(Store.KEY_RESERVE, card.seriesId)),
+                        onToggleReserve = if (card.upcoming) ({ cancelReserveOne(card.seriesId) }) else null,
                     )
                 }
             }
@@ -587,13 +409,5 @@ internal fun LibraryRow(
 @Composable
 internal fun GroupTitle(text: String, color: Color) {
     val isTv = Store.appContext.packageName.endsWith("nativeapp")
-    Text(
-        text,
-        color = color,
-        fontSize = if (isTv) 16.sp else 14.sp,
-        fontWeight = FontWeight.Bold,
-        modifier = Modifier.padding(top = 6.dp, bottom = 2.dp),
-    )
+    Text(text, color = color, fontSize = if (isTv) 16.sp else 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp, bottom = 2.dp))
 }
-
-// ---------------- 账号 / 设置 / 登录 / 演职员 ----------------

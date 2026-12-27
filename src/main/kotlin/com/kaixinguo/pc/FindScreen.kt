@@ -419,7 +419,10 @@ internal fun FindPage(
                     cards = cardsNow,
                     onOpen = { onOpen(it.seriesId) },
                     onPlay = { onPlay(it.seriesId) },
-                    onCollect = { PcStore.toggle("favorite", it.seriesId) },
+                    onCollect = { card ->
+                        val on = !PcStore.contains("favorite", card.seriesId)
+                        scope.launch(Dispatchers.IO) { FavoriteActions.set(card.seriesId, on) }
+                    },
                     scrollable = false,
                     coverBadge = { c -> if (c.episodeCount > 0) "${c.episodeCount} 集" else null },
                     tagsLine = { c -> c.tags.take(3).joinToString(" ").takeIf { it.isNotBlank() } },

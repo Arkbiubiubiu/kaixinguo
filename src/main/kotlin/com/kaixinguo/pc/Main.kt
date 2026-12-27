@@ -185,24 +185,15 @@ internal object PageMemo {
     var rankHasMore = false
     var rankDataAt = 0L
 
-    // 收藏 / 点赞
+    // 收藏
     var favoriteCards: List<SeriesCard> = emptyList()
-    var likeCards: List<SeriesCard> = emptyList()
     var favoriteAt = 0L
-    var likeAt = 0L
     val shelfScroll = androidx.compose.foundation.ScrollState(0)
 
     // 历史：tab/筛选/搜索 + 滚动
-    var historyTab = 0
     var historyFilter = 0
     var historySearch = ""
     val historyList = androidx.compose.foundation.lazy.LazyListState(0, 0)
-
-    // 追更：tab/列表 + 滚动
-    var followTab = 0
-    var followCards: List<SeriesCard> = emptyList()
-    var followAt = 0L
-    val followScroll = androidx.compose.foundation.ScrollState(0)
 
     // 预约：tab/搜索/列表 + 滚动
     var reserveTab = 0
@@ -235,8 +226,7 @@ internal object PageMemo {
         rankCards = emptyList(); rankKey = ""; rankAt = 0L; rankDataAt = 0L
         newPage = null; newKey = ""; newAt = 0L
         calDays = emptyList(); calByDay = emptyMap(); calMore = emptyMap(); calAt = 0L; calDate = ""
-        favoriteCards = emptyList(); likeCards = emptyList(); favoriteAt = 0L; likeAt = 0L
-        followCards = emptyList(); followAt = 0L
+        favoriteCards = emptyList(); favoriteAt = 0L
         reserveCards = emptyList(); reserveAt = 0L
         creatorId = ""; creatorProfile = null; creatorCards = emptyList(); creatorAt = 0L
     }
@@ -756,7 +746,7 @@ private fun AppRoot() {
         route = null
     }
     // 从任意入口点「播放」都接着上次看的地方：以前只有历史页/详情页会续播，
-    // 首页、排行榜、新剧、追更、预约一点就回第 1 集。
+    // 首页、排行榜、新剧、收藏、预约一点就回第 1 集。
     fun playSeries(id: String) {
         val row = runCatching {
             com.kaixinguo.pc.PcStore.history().firstOrNull { it.optString("seriesId") == id }
@@ -768,16 +758,11 @@ private fun AppRoot() {
     }
     // 打赏浮层：侧栏「打赏」入口，纯展示不接支付
     var donateOpen by remember { mutableStateOf(false) }
-    // 追更未读角标（旧版侧栏 badge）：启动查一次，之后每 20 分钟一轮
-    // （旧版 follow_service 同周期；未登录时空转）
-    var unreadNotices by remember { mutableStateOf(PcStore.unreadNoticeCount()) }
+    // 匹配码登录态保鲜：副设备拉最新凭证，主设备把最新凭证推回服务器匹配码
     LaunchedEffect(Unit) {
         while (true) {
-            if (PcStore.loggedIn) {
-                withContext(Dispatchers.IO) { runCatching { PcStore.checkFollowUpdates() } }
-                unreadNotices = PcStore.unreadNoticeCount()
-            }
-            kotlinx.coroutines.delay(20 * 60 * 1000L)
+            withContext(Dispatchers.IO) { runCatching { Api.refreshPairState() } }
+            kotlinx.coroutines.delay(2 * 60 * 1000L)
         }
     }
 
@@ -817,7 +802,6 @@ private fun AppRoot() {
                     if (it == "打赏") donateOpen = true else { RouteHolder.select(it); navReset() }
                 },
                 onToggle = { RouteHolder.toggle() },
-                badge = unreadNotices,
             )
         }
         Column(Modifier.weight(1f)) {
@@ -855,10 +839,9 @@ private fun AppRoot() {
                             onOpen = { nav(Route.Detail(it)) },
                             onPlay = { id, ep, pos -> nav(Route.Player(id, ep, pos)) },
                         )
-                        "追更" -> FollowsPage(
+                        "收藏" -> FavoritePage(
                             onOpen = { nav(Route.Detail(it)) },
                             onPlay = { id -> playSeries(id) },
-                            onPlayEp = { id, ep -> nav(Route.Player(id, ep)) },
                             onLogin = { nav(Route.Login) },
                         )
                         "预约" -> ReservePage(

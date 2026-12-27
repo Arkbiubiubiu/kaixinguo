@@ -10,8 +10,6 @@ sealed class Screen {
     object NewDrama : Screen()
     object History : Screen()
     object Favorite : Screen()
-    object Like : Screen()
-    object Follow : Screen()
     object Reserve : Screen()
     object Settings : Screen()
     /** 打赏作者：侧栏入口弹 DonateDialog，不进路由栈（见 App.kt 的 navItems）。 */

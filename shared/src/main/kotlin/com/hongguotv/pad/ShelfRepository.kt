@@ -1,10 +1,8 @@
 package com.hongguotv.pad
 
-/** 书架四类动作：收藏 / 点赞 / 追更 / 预约。 */
+/** 书架动作：收藏 / 预约。 */
 enum class ShelfKind(val key: String) {
     Favorite("favorite"),
-    Like("like"),
-    Follow("follow"),
     Reserve("reserve"),
 }
 
@@ -28,8 +26,6 @@ object ShelfRepository {
     fun toggle(kind: ShelfKind, seriesId: String, on: Boolean, vid: String = ""): Boolean =
         when (kind) {
             ShelfKind.Favorite -> Api.collectSeries(seriesId, on)
-            ShelfKind.Like -> if (vid.isNotEmpty()) Api.diggVideo(vid, seriesId, on) else false
-            ShelfKind.Follow -> AccountApi.followToggle(seriesId, on)
             ShelfKind.Reserve -> AccountApi.reserveToggle(seriesId, on)
         }
 }

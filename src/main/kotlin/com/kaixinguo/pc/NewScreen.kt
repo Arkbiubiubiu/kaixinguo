@@ -333,11 +333,15 @@ internal fun NewPage(onOpen: (String) -> Unit, onPlay: (String) -> Unit) {
             when {
                 view == 0 && loading && page == null -> CenterLoading()
                 view == 0 -> Column(Modifier.fillMaxSize().verticalScroll(newScroll)) {
+                    val gridScope = rememberCoroutineScope()
                     PosterGrid(
                         cards = page?.cards.orEmpty(),
                         onOpen = { onOpen(it.seriesId) },
                         onPlay = { onPlay(it.seriesId) },
-                        onCollect = { PcStore.toggle("favorite", it.seriesId) },
+                        onCollect = { card ->
+                            val on = !PcStore.contains("favorite", card.seriesId)
+                            gridScope.launch(Dispatchers.IO) { FavoriteActions.set(card.seriesId, on) }
+                        },
                         modifier = Modifier.fillMaxWidth(),
                         scrollable = false,
                         // 旧版新剧卡：封面 → 标题 → 「分类·N集·标签」→ ⭐评分

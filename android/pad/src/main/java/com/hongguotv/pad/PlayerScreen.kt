@@ -188,9 +188,8 @@ fun PlayerScreen(
 
     var dmItems by remember { mutableStateOf<List<DmItem>>(emptyList()) }
 
-    // 播放页互动（与 PC 右侧互动栏对齐）：收藏 / 点赞
+    // 播放页互动：收藏
     var fav by remember(seriesId) { mutableStateOf(!Store.loggedIn && Store.contains("favorite", seriesId)) }
-    var liked by remember(seriesId) { mutableStateOf(!Store.loggedIn && Store.contains("like", seriesId)) }
     var favUserChanged by remember(seriesId) { mutableStateOf(false) }
     /** 单集评论面板是否打开（打开时按键交给面板，返回键先关面板） */
 
@@ -621,8 +620,6 @@ fun PlayerScreen(
             title = d.title
             detailCover = d.cover
             detailScore = d.score
-            liked = d.hasDigg
-            if (Store.loggedIn) Store.setCard(Store.KEY_LIKE, Api.cardOfDetail(d), liked)
         } else {
             detailError = "详情没加载出来，检查网络后重试"
             Log.e("Playback", "detail fail series=$seriesId retry=$detailRetry")
@@ -1888,7 +1885,6 @@ fun PlayerScreen(
             // 真实焦点状态回流：焦点在按钮行/浮层上时，←/→ 交给焦点移动，其他时候才是快进快退
             onChromeFocus = { chromeFocused = it },
             fav = fav,
-            liked = liked,
             onToggleFav = {
                 val target = !fav
                 favUserChanged = true
@@ -1897,19 +1893,6 @@ fun PlayerScreen(
                     if (Store.contains("favorite", seriesId) != target) Store.toggle("favorite", seriesId)
                     withContext(Dispatchers.Main) { fav = target }
                     ui.hint = if (target) "已收藏" else "已取消收藏"
-                    mark()
-                }
-            },
-            onToggleLike = {
-                val target = !liked
-                val vid = episodes.getOrNull(index - 1)?.vid.orEmpty()
-                scope.launch {
-                    withContext(Dispatchers.IO) {
-                        if (vid.isNotBlank()) runCatching { ShelfRepository.toggle(ShelfKind.Like, seriesId, target, vid) }
-                    }
-                    if (Store.contains("like", seriesId) != target) Store.toggle("like", seriesId)
-                    withContext(Dispatchers.Main) { liked = target }
-                    ui.hint = if (target) "已点赞" else "已取消点赞"
                     mark()
                 }
             },

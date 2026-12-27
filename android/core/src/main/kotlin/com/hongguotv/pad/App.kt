@@ -16,6 +16,8 @@ interface AccountState {
     var accountUid: String
     var accountSyncedAt: Long
     var accountSource: String
+    /** 通过匹配码登录时记住该匹配码，用于主设备刷新凭证后副设备自动拉取。 */
+    var syncPairCode: String get() = ""; set(value) {}
 
     /** 签名服务地址（空 = 未配置）。 */
     var signUrl: String
