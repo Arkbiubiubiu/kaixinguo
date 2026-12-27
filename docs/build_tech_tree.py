@@ -24,7 +24,7 @@ N = [
     dict(id="P-SHELL", layer="L1", name="PC 应用壳 / 路由", summary="窗口、侧栏、页面切换、返回栈、打赏浮层。所有 PC 页面从这里进入。**侧栏仅在页面态(route==null)显示；进入播放页(Route.Player)隐藏侧栏=独立全屏**。PC 1.2.173：根组合里的启动预检只读持久化配置，不订阅 Compose State，避免切换画面增强时根组合重跑并再次执行单实例锁检查导致退出。", files=["Main.kt: AppShell", "Main.kt: RouteHolder", "Main.kt: Route"]),
     dict(id="P-HOME", layer="L1", name="PC 首页", summary="推荐/漫剧/真人剧三 tab、hero、卡片流、换一批、继续看；tab/列表/hero/滚动存 UiMemo，详情返回保留现场。", files=["HomeScreens.kt: HomePage"]),
     dict(id="P-FIND", layer="L1", name="PC 找剧 / 搜索", summary="搜索、筛选与结果列表；只恢复搜索词/筛选/滚动，进入或返回按当前条件现拉。请求开始立即清旧结果并显示关键词加载态、禁用搜索按钮；核心结果先出，热度后台回填；严格区分无结果与请求失败，旧请求与旧热度不能覆盖新搜索。", files=["FindScreen.kt: FindPage", "Api.findList/searchPage"]),
-    dict(id="P-RANK", layer="L1", name="PC 排行榜", summary="榜单分类、筛选、月榜、演员榜；大类/子榜/筛选/列表/分页/滚动全部记忆，详情返回保留。", files=["RankScreen.kt: RankPage"]),
+    dict(id="P-RANK", layer="L1", name="PC 排行榜", summary="榜单分类、筛选、月榜、演员榜；大类/子榜/筛选/列表/分页/滚动全部记忆，详情返回保留。PC 1.2.181：翻页去重后无新内容最多再试 2 次即停止，loadingMore 用 finally+NonCancellable 复位不再永久卡「加载中」；翻页请求强制 refresh=true 与安卓一致。", files=["RankScreen.kt: RankPage"]),
     dict(id="P-NEW", layer="L1", name="PC 新剧 / 日历", summary="新剧列表、上线日历；视图/分类/日期/分页/滚动存 PageMemo，从详情返回保留现场。", files=["NewScreen.kt: NewPage"]),
     dict(id="P-HISTORY", layer="L1", name="PC 历史页", summary="本地/云端历史、筛选、管理、继续播。", files=["LibraryScreens.kt: HistoryPage"]),
     dict(id="P-LIBRARY", layer="L1", name="PC 追更/预约/我的", summary="追更提醒、预约、收藏/点赞入口、账号同步码。", files=["LibraryScreens.kt: FollowsPage/ReservePage/MinePage"]),
@@ -36,7 +36,7 @@ N = [
 
     # L1 Android
     dict(id="A-SHELL", layer="L1", name="Android App / 导航", summary="初始化、路由栈、侧栏、返回、Pad/TV 适配。", files=["MainActivity.kt", "App.kt", "Screen.kt"]),
-    dict(id="A-HOME", layer="L1", name="Android 首页", summary="三 tab、80dp 紧凑焦点信息条、竖向海报速览网格（TV 7 列/Pad 5 列）；不做首页继续看。Android 2.2.298：焦点信息用本次列表卡片快照，首包写 FreshAudit 对账。Android 2.2.299/2.2.300：取消上游仅 3 部的“猜你喜欢”和“继续发现”分组标题，所有本次卡片统一进网格；TV 一屏完整显示两排 14 部，7 列放大卡片，自适应高度完整圆角，向下接近底部自动补下一批。", files=["HomeFeed.kt", "FreshHomeBootstrap.kt", "FreshDisplayAudit.kt", "Ui.kt"]),
+    dict(id="A-HOME", layer="L1", name="Android 首页", summary="三 tab、80dp 紧凑焦点信息条、竖向海报速览网格（TV 7 列/Pad 5 列）；不做首页继续看。Android 2.2.298：焦点信息用本次列表卡片快照，首包写 FreshAudit 对账。Android 2.2.299/2.2.300：取消上游仅 3 部的“猜你喜欢”和“继续发现”分组标题，所有本次卡片统一进网格；TV 一屏完整显示两排 14 部，7 列放大卡片，自适应高度完整圆角，向下接近底部自动补下一批。Android 2.2.304（用户明确要求 10 分钟缓存）：从推荐进详情/播放按返回时复用内存快照（保留卡片顺序、翻页游标和滚动位置），超过 10 分钟自动重拉；从侧栏菜单进推荐、切 tab、点换一批仍现拉最新。", files=["HomeFeed.kt", "UiMemo.kt", "App.kt", "FreshHomeBootstrap.kt"]),
     dict(id="A-FEED", layer="L1", name="Android 刷剧", summary="整屏连播、上下换剧；Android 2.2.297 TV 首次进入只选三个分类，播放中返回改为底部面板，打开面板暂停、退出真正回首页并清空现场/预载；首次分类按返回直接退出。Android 2.2.298：邻剧预载按设备内存自适应，窗口内任务复用/升级接管，退出清空并取消旧任务。Android 2.2.301：TV 返回菜单精简为退出刷剧/换分类/屏蔽这部剧，返回键继续播放；菜单与分类选择焦点闭环锁在面板内，方向键不再漏到侧栏“打赏”。", files=["FeedScreen.kt", "FeedPreload.kt", "App.kt"]),
     dict(id="A-DETAIL", layer="L1", name="Android 详情页", summary="详情、选集、季、剧评、相关推荐、继续看；fresh 详情先显示，账号状态/历史后台补并局部重试；简介默认两行折叠；选集每 50 集分段；Android 2.2.299 删除“快速跳集”（−10/输入框/+10/跳转）整块，上方选择分段、下方直接显示该段剧集；从播放返回恢复实际播放集与焦点。", files=["DetailScreen.kt"]),
     dict(id="A-PLAYER", layer="L1", name="Android 播放页", summary="起播、队列、预取、无缝切集、看门狗、历史、进度上报；详情走当前活跃新取窗/现拉，失败可重试，失败重试防连按，TV 媒体键/快进提示补齐。Android 2.2.298：刷剧起播用 takeOrAwait 接管在途预载（6s 总超时，未开始任务直接回退正常取流），低内存电视后续集预取上限 2。Android 2.2.302：修复 TV 按 ↓ 唤出控制条后因按钮行持有焦点导致 5 秒计时失效、控制条常驻；无操作 5 秒后照常收起并把焦点还给全屏层。Android 2.2.303：播放器日志统一写入 app.log；卡顿重试、重试耗尽、播放器错误、详情/起播失败、空季与不支持编码时记录 series/episode/vid/pos/state/buffer/errorCode 并触发即时上传。", files=["PlayerScreen.kt"]),
@@ -710,7 +710,7 @@ aside{width:310px;flex:0 0 auto;border-right:1px solid var(--line);display:flex;
   <div class="brand"><b>开心果 · 架构世界树</b><span>改前查上下游 · 改后同步这棵树</span></div>
   <input id="q" placeholder="搜索节点 / ID / 文件…  （按 / 聚焦）">
   <div class="tabs"><button id="tabExplore" class="on">探索</button><button id="tabBoard">全景</button><button id="tabReview">评审</button><button id="tabRefactor">合并/拆分</button><button id="tabPlan">修复顺序</button></div>
-  <div class="meta"><span><b id="nCount">0</b> 节点</span><span><b id="eCount">0</b> 条边</span><span><b>PC 1.2.180</b> / <b>Android 2.2.303</b></span></div>
+  <div class="meta"><span><b id="nCount">0</b> 节点</span><span><b id="eCount">0</b> 条边</span><span><b>PC 1.2.181</b> / <b>Android 2.2.304</b></span></div>
 </header>
 <main>
   <aside>

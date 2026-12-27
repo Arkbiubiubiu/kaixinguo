@@ -126,6 +126,7 @@ internal fun RankPage(onOpen: (String) -> Unit, onPlay: (String) -> Unit) {
     var nextOffset by remember { mutableStateOf(PageMemo.rankNextOffset) }
     var hasMore by remember { mutableStateOf(PageMemo.rankHasMore) }
     var loadingMore by remember { mutableStateOf(false) }
+    var emptyStreak by remember { mutableStateOf(0) }
     val rankList = PageMemo.rankList
 
     // 榜单元数据拉不到时，以前 tab 为 null、下面的 effect 直接 return，
@@ -182,6 +183,8 @@ internal fun RankPage(onOpen: (String) -> Unit, onPlay: (String) -> Unit) {
             }
         }
         loading = true
+        loadingMore = false
+        emptyStreak = 0
         val page = withContext(Dispatchers.IO) {
             // 优先走官方榜单（带筛选面板），失败再退回服务器聚合的 chart
             val p = runCatching { Api.rankCached(0, "", t.id, sub?.id ?: "", panel, month) }.getOrNull()
@@ -229,26 +232,44 @@ internal fun RankPage(onOpen: (String) -> Unit, onPlay: (String) -> Unit) {
             rankList.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
         }.collect { last ->
             val t = tab ?: return@collect
-            if (hasMore && !loadingMore && !loading && last >= cards.size - 3) {
+            if (hasMore && !loadingMore && !loading && last >= cards.size - 3 && !loadingMore) {
+                // 原子地检查并上锁，防止同一帧多次触发并发请求
                 loadingMore = true
                 val next = withContext(Dispatchers.IO) {
                     runCatching { Api.rank(nextOffset, session, t.id, sub?.id ?: "", panel, month) }.getOrNull()
                 }
-                if (next != null && next.cards.isNotEmpty()) {
-                    val known = cards.map { it.seriesId }.toSet()
-                    cards = cards + next.cards.filter { it.seriesId !in known }
-                    session = next.sessionId
-                    nextOffset = next.nextOffset
-                    hasMore = next.hasMore
-                } else {
-                    hasMore = false
+                try {
+                    if (next != null && next.cards.isNotEmpty()) {
+                        val known = cards.map { it.seriesId }.toSet()
+                        val added = next.cards.filter { it.seriesId !in known }
+                        if (added.isNotEmpty()) {
+                            cards = cards + added
+                            session = next.sessionId.ifEmpty { session }
+                            // nextOffset 必须单调前进：上游偶尔回一个更小的 offset，卡住会导致死循环
+                            nextOffset = if (next.nextOffset > nextOffset) next.nextOffset else nextOffset + next.cards.size
+                            hasMore = next.hasMore
+                            emptyStreak = 0
+                        } else {
+                            // 整页都是重复剧：最多再往后跳 2 页，仍无新内容就停止，不再一直「加载中」
+                            emptyStreak++
+                            nextOffset = maxOf(next.nextOffset, nextOffset + 10)
+                            if (emptyStreak >= 3) hasMore = false
+                        }
+                    } else {
+                        hasMore = false
+                    }
+                    PageMemo.rankCards = cards
+                    PageMemo.rankSession = session
+                    PageMemo.rankNextOffset = nextOffset
+                    PageMemo.rankHasMore = hasMore
+                    PageMemo.rankAt = System.currentTimeMillis()
+                } finally {
+                    // 协程被取消（如切 tab/滚出底部/换筛选）也必须把 loadingMore 复位，
+                    // 否则界面会永远停在「加载中…」。
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                        loadingMore = false
+                    }
                 }
-                PageMemo.rankCards = cards
-                PageMemo.rankSession = session
-                PageMemo.rankNextOffset = nextOffset
-                PageMemo.rankHasMore = hasMore
-                PageMemo.rankAt = System.currentTimeMillis()
-                loadingMore = false
             }
         }
     }

@@ -151,7 +151,8 @@ fun App() {
         if (stack.size > 1) {
             stack.removeAt(stack.lastIndex)
             if (stack.lastOrNull() is Screen.Home) {
-                FreshHomeBootstrap.prime(preferredHomeTab().tabType)
+                // 从详情/播放返回推荐：10 分钟内复用离开时的列表快照，保持排列和浏览位置。
+                UiMemo.homeReturnKeep = true
             }
         }
     }
@@ -330,8 +331,13 @@ fun App() {
             UiMemo.feedCursor = 0
             UiMemo.feedPage = null
             FeedPreload.clear()
-            if (screen is Screen.Home && stack.firstOrNull() !is Screen.Home) {
-                FreshHomeBootstrap.prime(preferredHomeTab().tabType)
+            if (screen is Screen.Home) {
+                // 用户从侧栏菜单主动点进「推荐」：清空快照现拉最新，不吃返回缓存。
+                UiMemo.homeReturnKeep = false
+                UiMemo.clearHomeSnapshots()
+                if (stack.firstOrNull() !is Screen.Home) {
+                    FreshHomeBootstrap.prime(preferredHomeTab().tabType)
+                }
             }
             // 等同按确定选中该分类：清掉叠加页、切到目标页
             while (stack.size > 1) stack.removeAt(stack.lastIndex)

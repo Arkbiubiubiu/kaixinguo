@@ -33,6 +33,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -176,10 +177,49 @@ fun HomeScreen(onOpen: (SeriesCard) -> Unit) {
             }
     }
 
+    // 离开推荐页（进详情/播放，或切到别的板块）时把当前已加载的列表存进内存快照。
+    // 只有「详情/播放按返回」会在 App.kt 里置 homeReturnKeep=true，从而取出这份快照。
+    androidx.compose.runtime.DisposableEffect(tab) {
+        onDispose {
+            if (cards.isNotEmpty()) {
+                UiMemo.saveHomeSnapshot(tab.name, cards, cursor, hasMore)
+            }
+        }
+    }
+
     LaunchedEffect(tab, requestNonce) {
         val startedAt = System.currentTimeMillis()
         val myGeneration = generation + 1
         generation = myGeneration
+        // 仅「从详情/播放按返回」且快照未超过 10 分钟：直接恢复原来的列表和浏览位置。
+        val keepReturn = requestNonce == 0 && UiMemo.homeReturnKeep
+        UiMemo.homeReturnKeep = false
+        // 非返回路径（切 tab/换一批/菜单重进）清掉旧快照；返回但超时由 takeHomeSnapshot 内部判过期。
+        if (!keepReturn) UiMemo.clearHomeSnapshots()
+        val snapshot = if (keepReturn) UiMemo.takeHomeSnapshot(tab.name) else null
+        if (snapshot != null) {
+            cards = snapshot.cards
+            cursor = snapshot.cursor
+            hasMore = snapshot.hasMore
+            seenByTab[tab.name] = snapshot.cards.map { it.seriesId }.toMutableSet()
+            cursor?.let { seenByTab[tab.name]?.addAll(it.cards.map { c -> c.seriesId }) }
+            UiMemo.homeTabName = tab.name
+            val focusId = UiMemo.homeHeroId.takeIf { h -> snapshot.cards.any { it.seriesId == h } }
+                ?: snapshot.cards.first().seriesId
+            selectHero(snapshot.cards.first { it.seriesId == focusId })
+            loading = false
+            loadingMore = false
+            loadMoreError = null
+            error = null
+            // 等网格把恢复的列表排好后再滚回原位置
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                withFrameNanos { }
+                runCatching { grid.scrollToItem(grid.firstVisibleItemIndex, grid.firstVisibleItemScrollOffset) }
+            }
+            Log.d("FreshHome", "restore snapshot tab=${tab.tabType} cards=${snapshot.cards.size} ageMs=${System.currentTimeMillis() - snapshot.savedAt}")
+            FreshHomeBootstrap.markFirstFresh()
+            return@LaunchedEffect
+        }
         val changedTab = UiMemo.homeTabName != tab.name
         val anchorHeroId = UiMemo.homeHeroId
         val excludeSeen = excludeSeenOnNextLoad
@@ -407,6 +447,7 @@ fun HomeScreen(onOpen: (SeriesCard) -> Unit) {
                         },
                 ) {
                     if (item != tab) {
+                        UiMemo.homeReturnKeep = false
                         excludeSeenOnNextLoad = false
                         loadMoreNonce = 0
                         tab = item
@@ -415,6 +456,7 @@ fun HomeScreen(onOpen: (SeriesCard) -> Unit) {
             }
             Spacer(Modifier.weight(1f))
             TvChip("换一批", selected = false, large = isTv) {
+                UiMemo.homeReturnKeep = false
                 excludeSeenOnNextLoad = true
                 loadMoreNonce = 0
                 requestNonce++

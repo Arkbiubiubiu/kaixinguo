@@ -26,6 +26,48 @@ object UiMemo {
     var feedRecFilterInfo: List<org.json.JSONObject> = emptyList()
     /** 从刷剧进详情/评论再返回：这一次保留现场；从菜单重新进刷剧必须现拉 */
     var feedReturnKeep: Boolean = false
+    /**
+     * 推荐页「进详情/播放再返回」10 分钟快照（2026-12-28 用户明确要求）：
+     * 只在从详情/播放按返回键回推荐时消费一次；从侧栏菜单进推荐、切 tab、换一批仍现拉。
+     */
+    var homeReturnKeep: Boolean = false
+    class HomeSnapshot(
+        val tabName: String,
+        val cards: List<SeriesCard>,
+        val cursor: FeedPage?,
+        val hasMore: Boolean,
+        val savedAt: Long,
+    )
+    private val homeSnapshots = HashMap<String, HomeSnapshot>()
+
+    fun saveHomeSnapshot(
+        tabName: String,
+        cards: List<SeriesCard>,
+        cursor: FeedPage?,
+        hasMore: Boolean,
+    ) {
+        if (cards.isEmpty()) return
+        // 最多留三个 tab 各一份，避免一直涨内存
+        while (homeSnapshots.size >= 4 && !homeSnapshots.containsKey(tabName)) {
+            val oldest = homeSnapshots.keys.firstOrNull() ?: break
+            homeSnapshots.remove(oldest)
+        }
+        homeSnapshots[tabName] = HomeSnapshot(tabName, cards, cursor, hasMore, System.currentTimeMillis())
+    }
+
+    /** 返回时取快照：10 分钟内且卡片还在才用；取走即清，下一次再进详情由新页面重新存。 */
+    fun takeHomeSnapshot(tabName: String): HomeSnapshot? {
+        val s = homeSnapshots.remove(tabName) ?: return null
+        if (s.cards.isEmpty()) return null
+        if (System.currentTimeMillis() - s.savedAt >= HOME_SNAPSHOT_TTL_MS) return null
+        return s
+    }
+
+    fun clearHomeSnapshots() {
+        homeSnapshots.clear()
+        homeReturnKeep = false
+    }
+    private const val HOME_SNAPSHOT_TTL_MS = 10 * 60_000L
     /** 刷剧里连续「取流失败」跳过的部数：超过 2 部就停在错误页，避免网络断了还一路狂跳 */
     var feedFailStreak: Int = 0
 
@@ -83,6 +125,7 @@ object UiMemo {
         feedCards = emptyList(); feedPage = null; feedCursor = 0
         feedFilterIds = emptyList(); feedRecFilterInfo = emptyList()
         feedReturnKeep = false; feedFailStreak = 0
+        clearHomeSnapshots()
         homeTabName = ""; homeHeroId = ""
         newTab = 0; newGender = 0; calSelected = ""
         recordsFilter = 0; recordsSearch = ""

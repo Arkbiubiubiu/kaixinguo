@@ -1780,7 +1780,8 @@ object Api {
         // 两个都是「有才带」：空值不能被拼进 query，否则上游把空串当成一个非法选项，直接回空包
         if (panel.isNotEmpty()) params["panel_selected_items"] = panel
         if (month.isNotEmpty()) params["background_selected_items"] = month
-        return cellChange("/reading/bookapi/bookmall/cell/change/v", params)
+        // 排行榜是带 session_id 的动态流：不走服务器 5 分钟缓存，避免翻页拿到旧 session 的重复包。
+        return cellChange("/reading/bookapi/bookmall/cell/change/v", params, refresh = true)
     }
 
     /**

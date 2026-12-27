@@ -731,6 +731,20 @@ private fun AppRoot() {
     // 以前 route 是单值，Player 的返回一律 route=null，用户想换集/看简介得重新找剧。
     val navStack = remember { mutableStateListOf<Route>() }
     fun nav(next: Route) {
+        // 同一部剧的详情 ↔ 播放 / 选集切换：替换栈顶，不往返回栈里塞历史集数。
+        // 否则从排行榜进详情后依次点第4、1、2、3、4集，按返回会一级一级倒退（第3→2→1→4集）才回榜单。
+        fun pageGroup(r: Route?): Any? = when (r) {
+            is Route.Detail -> r.seriesId
+            is Route.Player -> r.seriesId
+            else -> null
+        }
+        val curGroup = pageGroup(route)
+        val nextGroup = pageGroup(next)
+        if (curGroup != null && curGroup == nextGroup) {
+            // 同剧内换集/换集数：直接替换当前 route，不 push 进 navStack
+            route = next
+            return
+        }
         route?.let { if (it != next) navStack.add(it) }
         route = next
     }
