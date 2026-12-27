@@ -135,7 +135,12 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            runCatching { Api.refreshPairState() }
+            runCatching {
+                val updated = Api.refreshPairState()
+                if (updated) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    Api.historySyncAsync(force = true)
+                }
+            }
         }
         lifecycleScope.launch {
             FreshHomeBootstrap.awaitFirstFresh()

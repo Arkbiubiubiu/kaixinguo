@@ -3,7 +3,7 @@
 > **维护铁律**：每次改动软件（任何模块 / 参数 / 流程）都必须同步更新本树对应节点，并重跑 `docs/build_tech_tree.py` + `tools/check_tree.py` 并 scp `tech-tree.html` 到 `/srv/hgtv-update/`，保证这棵树永远等于最新、最准。**三处同步铁律：每一次更新/动作/修改/优化/发版后，本机工作区 ↔ GitHub（commit+push，HEAD==origin/main）↔ 服务器 /srv/hgtv-update（scp 后回读 sha256）必须是同一份。**
 
 > 基线：2026-12-19
-> PC 1.2.182 · Android 2.2.305（Pad/TV 同一套源码）· 服务端 8080(static/admin)/8082(api)/8081(dual)/9110/9118
+> PC 1.2.182 · Android 2.2.306（Pad/TV 同一套源码）· 服务端 8080(static/admin)/8082(api)/8081(dual)/9110/9118
 >
 > HTML 由 `docs/build_tech_tree.py` 生成；改完节点/边后运行它重新生成 `tech-tree.html`。
 > 修复顺序见 `docs/REMEDIATION_PLAN.md`，线上在运行看板「架构世界树 → 修复顺序」。
@@ -651,7 +651,7 @@ flowchart LR
 ## 9. 版本基线
 
 - PC：`1.2.182`（`build.gradle.kts` 的 `pcVersion`）
-- Android：`2.2.305`（`android/pad/build.gradle.kts` 的 `versionCode=425`）
+- Android：`2.2.306`（`android/pad/build.gradle.kts` 的 `versionCode=426`）
 - 服务端：`hgtv-update`（8080）、`dual-server`（8081）、`streamsrv`（9110）、`oroplay`（9118）
 - 公网：小请求走樱花 `dl.fabao.xin:44468`；转码大文件走 CF `tc.fabao.xin`；官网/看板 `hgtv.fabao.xin` / `kxg.fabao.xin`（frp-bar 自签已关、cpolar 已删）
 
@@ -692,7 +692,7 @@ flowchart LR
 | L2 | `D-DETAIL` | 详情/选集/季 | 详情、集数映射、季切换、相关推荐、剧评；Android 展示每次都通过 fetchSeriesDetailFresh/活跃短窗现拉，相关推荐、季清单、剧评不做小时级缓存。 |
 | L2 | `D-PLAY` | 播放编排 | 选档、取流、预取、队列、无缝切集、看门狗、清晰度/倍速；**全 VVC 集先等转码 job 再选档**；**下一集未就绪不得预排后一集，防止播完跳过 N+1**。Android 2.2.298：FeedPreload 按内存预算复用/接管任务，6s takeOrAwait 超时回退并关闭 RemoteVideo。 |
 | L2 | `D-HISTORY` | 历史 / 续播 | 记录真实播放、续播秒数、跨端合并、历史页。合并策略已收口到 HistoryRepository（PC/Android 共用）。2026-12-18：换账号清本机旧历史（clearAccount + uid 变时 clearHistory + 清 histVerCache），防两账号历史混在一起。2026-12-19：clearHistory 还要清 progress_<seriesId>/pos_<vid>/lastPos（否则详情页 Store.progress 回落旧值显示「继续看第N集」）；Store.init 自愈清孤儿 progress_。Android 2.2.296：换账号总清 UiMemo/DetailCache/FreshHomeBootstrap 待接管任务，并删除旧书架卡片缓存与 feed-cache 文件。 |
-| L2 | `D-ACCOUNT` | 账号 / 书架 | 登录、配对、收藏、预约、云端状态（取消点赞/追更）。收藏云接口取 ID 后按批走 /api/shelf-cards 直出标题封面；refreshPairState 实现主设备定时把最新登录凭证推回 canonical 匹配码、副设备自动拉新凭证。 |
+| L2 | `D-ACCOUNT` | 账号 / 书架 | 登录、配对、收藏、预约、云端状态（取消点赞/追更）。收藏云接口取 ID 后按批走 /api/shelf-cards 直出标题封面；refreshPairState 实现主设备定时把最新登录凭证推回 canonical 匹配码、副设备自动拉新凭证（2.2.306 起对旧版未存匹配码的老用户按 accountUid 自动 pairByUid 找回匹配码，并在刷新到最新凭证后立即强制重同步历史）。 |
 | L2 | `D-SOCIAL` | 评论 / 弹幕 | 单集评论、剧评、回复、点赞、弹幕拉取/发送/渲染。Android 2.2.298：评论/回复严格解析区分空列表与接口失败，页面可显示错误态与重试。 |
 | L2 | `D-SETTINGS` | 设置 / 缓存 | 播放设置、服务配置、缓存清理、刷剧屏蔽折叠管理、关于/更新入口。Android 2.2.301：刷剧屏蔽默认收起并显示已屏蔽数量，展开可逐条恢复、全部恢复或收起，不再让 14 条记录占满设置页。 |
 | L2 | `D-UPDATE` | 更新 | 检查清单、下载、sha256、安装/重启。 |

@@ -4042,7 +4042,13 @@ object Api {
     fun refreshPairState(): Boolean {
         if (!App.state.loggedIn) return false
         if (App.state.accountSource == "pair") {
-            val code = App.state.syncPairCode
+            var code = App.state.syncPairCode
+            if (code.isBlank() || !isValidPairCode(code)) {
+                val uid = App.state.accountUid
+                if (uid.isBlank()) return false
+                code = runCatching { pairByUid(uid) }.getOrNull().orEmpty()
+                if (isValidPairCode(code)) App.state.syncPairCode = code
+            }
             if (code.isBlank() || !isValidPairCode(code)) return false
             val text = runCatching { request(pairBase() + "/pair/" + code, null) }.getOrNull() ?: return false
             val j = runCatching { JSONObject(text) }.getOrNull() ?: return false
