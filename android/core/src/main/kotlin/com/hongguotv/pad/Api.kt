@@ -243,6 +243,8 @@ object Api {
                 contentEncoding.contains("gzip", ignoreCase = true)
             ) {
                 GZIPInputStream(raw)
+            } else if (!contentEncoding.isNullOrEmpty() && contentEncoding.contains("deflate", ignoreCase = true)) {
+                java.util.zip.InflaterInputStream(raw)
             } else {
                 raw
             }
@@ -357,7 +359,6 @@ object Api {
             .header("lc", "101")
             .header("x-ss-dp", "8662")
             .header("Referer", REFERER)
-            .header("Accept-Encoding", "identity")
         if (App.state.loggedIn) builder.header("Cookie", App.state.accountCookies)
         if (token.isNotEmpty()) builder.header("X-Token", token)
         return if (body == null) {
@@ -441,35 +442,11 @@ object Api {
         val started = System.nanoTime()
         val path = safeRequestPath(url)
         Log.d("PadFresh", "start path=$path")
-        // 对页面数据永远强制现取；保留 refresh 参数只为不破坏现有调用签名。
-        val relay = viaServerUrlEx(url, refresh = true)
-        if (relay != null && relay.text.isNotEmpty() && !relay.cached &&
-            relay.ageSec.isFinite() && relay.ageSec <= FRESH_MAX_AGE_SECONDS
-        ) {
-            Log.d(
-                "PadFresh",
-                "first=${relay.firstPacketMs}ms total=${relay.elapsedMs}ms source=relay " +
-                    "age=${relay.ageSec} path=$path",
-            )
-            return FreshText(relay.text, relay.ageSec)
-        }
-        if (relay != null) {
-            Log.d(
-                "PadFresh",
-                "stale age=${relay.ageSec} first=${relay.firstPacketMs}ms path=$path -> direct",
-            )
-        }
-        if (Thread.currentThread().isInterrupted) {
-            Log.d("PadFresh", "cancel total=${elapsedMsSince(started)}ms path=$path")
-            return null
-        }
+        // 1) 本机直连上游优先：少一跳中转和二次 JSON 解析（实测电视直连 ~800ms，绕公网中转 1.1~1.7s）
         val directReply = runCatching {
             executeBuffered(freshDirectHttpClient, buildDirectRequest(url, null, UA))
         }.getOrNull()
-        if (Thread.currentThread().isInterrupted) {
-            Log.d("PadFresh", "cancel total=${elapsedMsSince(started)}ms path=$path")
-            return null
-        }
+        if (Thread.currentThread().isInterrupted) return null
         val directText = directReply?.takeIf { it.code in 200..299 }?.let { reply ->
             runCatching { reply.decodedText() }.getOrNull()
         }.orEmpty()
@@ -480,6 +457,18 @@ object Api {
                     "source=direct age=0 path=$path",
             )
             return FreshText(directText, 0.0)
+        }
+        // 2) 本机直连失败时走服务器中转兜底（仍要求本次现取 age=0）
+        val relay = viaServerUrlEx(url, refresh = true)
+        if (relay != null && relay.text.isNotEmpty() && !relay.cached &&
+            relay.ageSec.isFinite() && relay.ageSec <= FRESH_MAX_AGE_SECONDS
+        ) {
+            Log.d(
+                "PadFresh",
+                "first=${relay.firstPacketMs}ms total=${relay.elapsedMs}ms source=relay " +
+                    "age=${relay.ageSec} path=$path",
+            )
+            return FreshText(relay.text, relay.ageSec)
         }
         Log.d("PadFresh", "fail total=${elapsedMsSince(started)}ms path=$path")
         return null
@@ -611,7 +600,6 @@ object Api {
         merged.forEach { (k, v) ->
             if (!k.equals("Accept-Encoding", true)) builder.header(k, v)
         }
-        builder.header("Accept-Encoding", "identity")
         if (App.state.loggedIn) builder.header("Cookie", App.state.accountCookies)
         if (body == null) {
             builder.get()
@@ -1091,7 +1079,7 @@ object Api {
             seriesId = id,
             vid = vid,
             title = title,
-            cover = cover,
+            cover = imgProxy(cover),
             episodeCount = epCnt,
             score = score,
             playText = playText,
@@ -1120,7 +1108,7 @@ object Api {
             seriesId = id,
             vid = o.optString("vid"),
             title = o.optString("title"),
-            cover = o.optString("cover"),
+            cover = imgProxy(o.optString("cover")),
             episodeCount = o.optInt("episodeCount"),
             score = o.optString("score"),
             playText = o.optString("playText"),
@@ -1197,6 +1185,8 @@ object Api {
 
     /** heic 图片(安卓设备 heif 解码残缺)走服务器转码代理转 webp 再加载；非 heic 原样返回。 */
     fun imgProxy(url: String): String {
+        val fast = ImageUrl.fast(url)
+        if (fast != url) return fast
         if (url.isBlank() || !url.contains(".heic", ignoreCase = true)) return url
         val b = java.util.Base64.getUrlEncoder().withoutPadding()
             .encodeToString(url.toByteArray(Charsets.UTF_8))
@@ -1641,7 +1631,13 @@ object Api {
                         if (c.seriesId.isNotEmpty()) out.putIfAbsent(c.seriesId, c)
                     }
                 }
-                node.keys().forEach { k -> collectCards(node.opt(k), out) }
+                // 只深入容器节点；不要递归 video_detail / book_data 里嵌套的几百集 video_list，
+                // 之前全键递归导致每张卡的分集表都被遍历一遍（电视 CPU 卡顿主因之一）。
+                node.keys().forEach { k ->
+                    if (k != "video_data" && k != "book_data" && k != "video_detail" && k != "video_list") {
+                        collectCards(node.opt(k), out)
+                    }
+                }
             }
             is JSONArray -> for (i in 0 until node.length()) collectCards(node.opt(i), out)
         }
@@ -2010,7 +2006,7 @@ object Api {
             seriesId = id,
             vid = raw.optString("vid"),
             title = title,
-            cover = raw.optString("cover"),
+            cover = imgProxy(raw.optString("cover")),
             episodeCount = raw.optInt("episode_cnt", 0),
             score = raw.optString("score"),
             playText = if (pc > 0) formatCount(pc.toString()) else "",
@@ -2037,7 +2033,7 @@ object Api {
                         seriesId = id,
                         vid = node.optString("vid").ifEmpty { vd?.optString("vid") ?: "" },
                         title = title,
-                        cover = node.optString("cover").ifEmpty { vd?.optString("series_cover") ?: "" },
+                        cover = imgProxy(node.optString("cover").ifEmpty { vd?.optString("series_cover") ?: "" }),
                         episodeCount = node.optInt("episode_cnt", vd?.optInt("episode_cnt", 0) ?: 0),
                         score = node.optString("score"),
                         playText = if (pcNum > 0) formatCount(pcNum.toString()) else "",
@@ -2122,7 +2118,7 @@ object Api {
                     SeriesCard(
                         seriesId = id,
                         title = o.optString("name"),
-                        cover = o.optString("cover"),
+                        cover = imgProxy(o.optString("cover")),
                         episodeCount = o.optString("ep").toIntOrNull() ?: 0,
                         // 评分榜才把评分放卡片上；其它榜放评分反而显得乱
                         score = if (metric == "rating" && rating > 0) {
@@ -2835,7 +2831,7 @@ object Api {
                             batch[sid] = SeriesCard(
                                 seriesId = sid,
                                 title = title,
-                                cover = o.optString("cover"),
+                                cover = imgProxy(o.optString("cover")),
                                 episodeCount = o.optInt("total", 0),
                                 playText = o.optString("playText"),
                             )
@@ -2993,7 +2989,7 @@ object Api {
         seriesId = d.seriesId,
         vid = d.episodes.firstOrNull()?.vid.orEmpty(),
         title = d.title,
-        cover = d.cover,
+        cover = imgProxy(d.cover),
         episodeCount = if (d.episodeCount > 0) d.episodeCount else d.episodes.size,
         // 卡片那个位置显示的是**热度**，不能塞播放次数（收藏/点赞页就是从这里来的）
         playText = d.hotScore.toLongOrNull()?.takeIf { it > 0 }
@@ -3592,7 +3588,7 @@ object Api {
             vid = o.optString("vid"),
             title = o.optString("title").ifEmpty { o.optString("series_title") }
                 .ifEmpty { o.optString("name") },
-            cover = o.optString("cover").ifEmpty { o.optString("series_cover") },
+            cover = imgProxy(o.optString("cover").ifEmpty { o.optString("series_cover") }),
             episodeCount = epCnt,
             score = o.optString("score"),
             // play_cnt 是纯数字：折成「57万」，别把 3059625 原样糊在卡片上
@@ -3689,7 +3685,7 @@ object Api {
                 SeasonRef(
                     seriesId = d.seriesId,
                     title = d.title.ifBlank { name },
-                    cover = d.cover,
+                    cover = imgProxy(d.cover),
                     count = d.episodeCount,
                     index = idx,
                     fromOther = true,
@@ -3773,7 +3769,7 @@ object Api {
                     SeasonRef(
                         seriesId = id,
                         title = o.optString("title"),
-                        cover = o.optString("cover"),
+                        cover = imgProxy(o.optString("cover")),
                         count = o.optInt("count", 0),
                         index = o.optInt("index", 0),
                     ),

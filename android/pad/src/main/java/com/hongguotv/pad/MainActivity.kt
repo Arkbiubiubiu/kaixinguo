@@ -42,6 +42,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        KxgImageLoaderFactory.init(this)
         if (BuildConfig.DEBUG) {
             intent?.getStringExtra("kxg_series")?.let { deepSeries = it }
             deepEp = intent?.getIntExtra("kxg_ep", 0) ?: 0
@@ -70,20 +71,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         Store.init(this)
-        // 取消旧的追更后台任务并清理追更通知渠道（已下线追更）
-        Thread {
-            runCatching {
-                androidx.work.WorkManager.getInstance(this).cancelUniqueWork("follow_notify_periodic")
-            }
-            if (Build.VERSION.SDK_INT >= 26) {
-                runCatching {
-                    (getSystemService(android.app.NotificationManager::class.java))?.deleteNotificationChannel("follow_updates")
-                }
-            }
-        }.apply { isDaemon = true; name = "cleanup-follow-notify" }.start()
-        // 启动后后台自动清缓存（VVC 超过 7 天 / 总量超 800MB），不阻塞冷启动
-        Thread { runCatching { Store.autoCleanCache(this) } }
-            .apply { isDaemon = true; name = "cache-clean" }.start()
+        // 清理旧追更任务/清缓存放在首屏数据返回后再跑，避免冷启动前几秒跟首屏抢 CPU/磁盘 IO
         // 日志定时回传（每 10 分钟发增量），电视上出问题我们也能主动看到
         runCatching { LogUploader.start(this) }
         App.state = Store
@@ -98,27 +86,12 @@ class MainActivity : ComponentActivity() {
         // 配对服务网关：优先构建注入 -PpairBase；缺省回落公网 BASE（与 PC 同步）
         App.pairBase = BuildConfig.PAIR_BASE.ifBlank { "https://dl.fabao.xin:44468" }
         FreshHomeBootstrap.prime(preferredHomeTab().tabType)
-        // 本机取流：Go 绑定（随 APK 打包），没有配置服务器时用它。
-        // 初始化要加载 .so + Core.touch()，TV 上实测明显拖慢冷启动 —— 放后台线程，
-        // 播放器真正取流前（至少几秒后）早就绪；DeviceResolver.play 里另有等待兜底。
-        Thread({ DeviceResolver.init(this) }, "resolver-init").start()
+        // Go 原生库加载（.so + Core.touch()）非常吃 CPU，冷启动立刻跑会抢占主线程导致首屏掉帧 1~2 秒。
+        // 推迟到首屏最新数据返回后再初始化；若用户提前进播放页，DeviceResolver.play 内部已有 readyLatch 等待兜底。
         LocalResolverProvider.play = { vid, want -> DeviceResolver.play(vid, want) }
         setContent {
-            // 先把「启动画面」这一帧画上去，再做完整界面的首次组合：
-            // 电视上冷启动 Compose 首帧要好几秒（实测 Displayed +10~11s），
-            // 直接组合 App() 的话这段时间用户看到的是黑屏。启动图和
-            // themes.xml 的 windowBackground 用同一张图，衔接无跳变。
-            var showApp by remember { mutableStateOf(false) }
-            LaunchedEffect(Unit) {
-                withFrameNanos { }
-                showApp = true
-            }
-            if (showApp) {
-                // NoticeLayer 必须在 TvRoot 里层：复用 TV 焦点框/LocalIndication，遥控器才看得到焦点
-                TvRoot { Box(Modifier.fillMaxSize()) { App(); NoticeLayer() } }
-            } else {
-                LaunchScreen()
-            }
+            // themes.xml 的 windowBackground 已是启动图，直接首帧组合 App()，省去二次组合开销
+            TvRoot { Box(Modifier.fillMaxSize()) { App(); NoticeLayer() } }
         }
     }
 
@@ -145,17 +118,17 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             FreshHomeBootstrap.awaitFirstFresh()
             Api.historySyncAsync()
+            // 首屏出来后再做非紧急后台初始化：Go 取流核心、缓存清理、旧追更任务清理
+            kotlinx.coroutines.delay(3_000L)
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { DeviceResolver.init(applicationContext) }
+                runCatching { Store.autoCleanCache(applicationContext) }
+                runCatching {
+                    androidx.work.WorkManager.getInstance(applicationContext).cancelUniqueWork("follow_notify_periodic")
+                }
+            }
         }
     }
 }
 
-/** 冷启动第一帧：品牌底色 + 图标，和 themes.xml 的启动窗口背景一致。 */
-@androidx.compose.runtime.Composable
-private fun LaunchScreen() {
-    Box(
-        Modifier.fillMaxSize().background(Color(0xFF0F0D0F)),
-        contentAlignment = Alignment.Center,
-    ) {
-        Image(painter = painterResource(R.mipmap.ic_tv), contentDescription = null)
-    }
-}
+

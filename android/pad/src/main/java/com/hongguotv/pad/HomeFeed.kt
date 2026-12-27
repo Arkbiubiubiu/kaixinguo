@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -109,6 +110,7 @@ private fun heroSummary(card: SeriesCard): SeriesDetail {
 
 @Composable
 fun HomeScreen(onOpen: (SeriesCard) -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     var tab by remember { mutableStateOf(preferredHomeTab()) }
     var cards by remember { mutableStateOf<List<SeriesCard>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
@@ -266,82 +268,74 @@ fun HomeScreen(onOpen: (SeriesCard) -> Unit) {
         } else {
             mutableSetOf<String>().also { seenByTab[tab.name] = it }
         }
-        var current: FeedPage = first
-        var added = 0
-        var firstCommitted = false
-        var rounds = 0
-
-        while (rounds < 5) {
-            if (generation != myGeneration) return@LaunchedEffect
-            cursor = current
-            hasMore = current.hasMore
-            val candidates = current.cards.filter { it.seriesId.isNotBlank() && it.seriesId !in seen }
-            if (candidates.isNotEmpty()) {
-                val fresh = candidates.filter { seen.add(it.seriesId) }
-                if (fresh.isNotEmpty()) {
-                    val merged = (cards + fresh).distinctBy { it.seriesId }
-                    cards = merged
-                    cursor = current
-                    hasMore = current.hasMore
-                    if (!firstCommitted) {
-                        firstCommitted = true
-                        selectHero(merged.firstOrNull { it.seriesId == anchorHeroId } ?: merged.first())
-                        loading = false
-                        Log.d(
-                            "FreshHome",
-                            "first fresh tab=${tab.tabType} cards=${merged.size} age=${current.dataAgeSec}s " +
-                                "elapsed=${System.currentTimeMillis() - startedAt}ms",
-                        )
-                        FreshDisplayAudit.log(
-                            tag = "home-${tab.tabType}",
-                            responseIds = current.cards.map { it.seriesId },
-                            displayedIds = merged.map { it.seriesId },
-                            ageSec = current.dataAgeSec,
-                        )
-                        FreshHomeBootstrap.markFirstFresh()
-                    }
-                    loadingMore = merged.size < 12 && current.hasMore && current.cellId.isNotEmpty()
-                    added += fresh.size
-                }
-            }
-            if (added >= 14 || !current.hasMore || current.cellId.isEmpty()) break
-
-            val next = runInterruptible(Dispatchers.IO) {
-                runCatching {
-                    Api.feedNext(
-                        tabType = tab.tabType,
-                        cellId = current.cellId,
-                        planId = current.planId,
-                        sessionId = current.sessionId,
-                        offset = current.nextOffset,
-                        seen = seen.toList(),
-                        refresh = true,
-                    )
-                }.getOrNull()
-            }
-            if (generation != myGeneration) return@LaunchedEffect
-            if (next == null || next.cards.isEmpty()) {
-                if (next != null) {
-                    cursor = current
-                    hasMore = next.hasMore
-                }
-                break
-            }
-            current = current.copy(
-                cards = next.cards,
-                sessionId = next.sessionId.ifEmpty { current.sessionId },
-                nextOffset = next.nextOffset,
-                hasMore = next.hasMore,
-                cellId = next.cellId.ifEmpty { current.cellId },
-                planId = next.planId.ifEmpty { current.planId },
-                dataAgeSec = maxOf(current.dataAgeSec, next.dataAgeSec),
+        // 先把首批（3 张）立即上屏，再一次性并发拉 offset=3/9/15 三路（上游每批 6 张、步长 6），
+        // 一轮并发即可凑满两排 14 张以上，不再串行一轮一轮等（实测总耗时≈单批耗时 ~1.3s）。
+        cursor = first
+        hasMore = first.hasMore
+        val candidates0 = first.cards.filter { it.seriesId.isNotBlank() && it.seriesId !in seen }
+        val fresh0 = candidates0.filter { seen.add(it.seriesId) }
+        val merged0 = fresh0.distinctBy { it.seriesId }
+        cards = merged0
+        loadingMore = first.hasMore && first.cellId.isNotEmpty() && merged0.size < 14
+        var firstCommitted = merged0.isNotEmpty()
+        if (firstCommitted) {
+            selectHero(merged0.firstOrNull { it.seriesId == anchorHeroId } ?: merged0.first())
+            loading = false
+            Log.d(
+                "FreshHome",
+                "first fresh tab=${tab.tabType} cards=${merged0.size} age=${first.dataAgeSec}s " +
+                    "elapsed=${System.currentTimeMillis() - startedAt}ms",
             )
-            rounds++
+            FreshDisplayAudit.log(
+                tag = "home-${tab.tabType}",
+                responseIds = first.cards.map { it.seriesId },
+                displayedIds = merged0.map { it.seriesId },
+                ageSec = first.dataAgeSec,
+            )
+            FreshHomeBootstrap.markFirstFresh()
+            warmHomeCovers(merged0, context)
+        }
+
+        if (first.hasMore && first.cellId.isNotEmpty() && cards.size < 14) {
+            val baseOff = first.nextOffset.coerceAtLeast(3)
+            val offsets = listOf(baseOff, baseOff + 6, baseOff + 12, baseOff + 18)
+            val batches = kotlinx.coroutines.coroutineScope {
+                offsets.map { off ->
+                    async {
+                        runInterruptible(Dispatchers.IO) {
+                            runCatching {
+                                Api.feedNext(
+                                    tabType = tab.tabType,
+                                    cellId = first.cellId,
+                                    planId = first.planId,
+                                    sessionId = first.sessionId,
+                                    offset = off,
+                                    seen = seen.toList(),
+                                    refresh = true,
+                                )
+                            }.getOrNull()
+                        }
+                    }
+                }.mapNotNull { it.await() }
+            }
+            if (generation != myGeneration) return@LaunchedEffect
+            val combined = batches.flatMap { it.cards }.distinctBy { it.seriesId }
+            val freshMore = combined.filter { it.seriesId.isNotBlank() && seen.add(it.seriesId) }
+            if (freshMore.isNotEmpty()) {
+                val mergedAll = (cards + freshMore).distinctBy { it.seriesId }
+                cards = mergedAll
+                warmHomeCovers(mergedAll.take(20), context)
+            }
+            if (batches.isNotEmpty()) {
+                val lastBatch = batches.last()
+                cursor = lastBatch
+                hasMore = lastBatch.hasMore || currentHasMoreFallback(batches)
+            }
         }
 
         loadingMore = false
         loading = false
-        if (firstCommitted && cards.size < 12 && hasMore) {
+        if (firstCommitted && cards.size < 7 && hasMore) {
             loadMoreError = "还有最新内容没加载出来"
         }
         if (!firstCommitted) {
@@ -547,6 +541,15 @@ fun HomeScreen(onOpen: (SeriesCard) -> Unit) {
                 }
             }
         }
+    }
+}
+
+private fun currentHasMoreFallback(batches: List<FeedPage>): Boolean = batches.any { it.hasMore }
+
+private fun warmHomeCovers(items: List<SeriesCard>, context: android.content.Context) {
+    if (items.isEmpty()) return
+    (context.applicationContext as? android.app.Application)?.let { app ->
+        CoilWarmup.start(app, items)
     }
 }
 
