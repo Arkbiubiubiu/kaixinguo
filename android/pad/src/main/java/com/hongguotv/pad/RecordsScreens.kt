@@ -130,12 +130,14 @@ internal fun HistoryTab(filter: Int, setFilter: (Int) -> Unit, onPlay: (String, 
         // 合并一律用 App.state.mergeHistory(累计官方 + 自建桶)，规则与 historySync 完全一致，
         // 所以最终集合 == 现在 historySync（只是分几批显示真实官方数据，不是旧缓存快照）。
         val channel = kotlinx.coroutines.channels.Channel<Any>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+        // 官方第1页与自建桶各自独立并发回传：官方首屏一到立即显示，绝不卡在等 1500 条自建桶下载
         launch {
-            var legacy: List<JSONObject> = emptyList()
-            val legJob = launch {
-                legacy = runInterruptible(Dispatchers.IO) {
+            val producerScope = this
+            val legacyJob = launch {
+                val legacy = runInterruptible(Dispatchers.IO) {
                     runCatching { Api.historyLegacy() }.getOrDefault(emptyList())
                 }
+                channel.trySend(HistLegacyMsg(legacy))
             }
             runInterruptible(Dispatchers.IO) {
                 runCatching {
@@ -144,8 +146,8 @@ internal fun HistoryTab(filter: Int, setFilter: (Int) -> Unit, onPlay: (String, 
                     }
                 }
             }
-            legJob.join()
-            channel.trySend(HistLegacyMsg(legacy))
+            // 官方页拉完后，自建桶最多再宽限 2.5 秒合并，否则先用已到的官方页显示（不让桶拖死历史首屏）
+            kotlinx.coroutines.withTimeoutOrNull(2_500L) { legacyJob.join() }
             channel.close()
         }
         val acc = ArrayList<JSONObject>()
@@ -164,6 +166,7 @@ internal fun HistoryTab(filter: Int, setFilter: (Int) -> Unit, onPlay: (String, 
             // 首次有数据一次性铺（=最新官方第1页+桶的合并结果）；之后原地对齐追加，不 clear/不重建
             if (rows.isEmpty()) {
                 rows.addAll(merged)
+                warmCovers(merged.take(30).mapNotNull { r -> cardFromHistory(r) })
                 loading = false
             } else {
                 rows.diffUpdate(merged) { it.optString("seriesId") }
@@ -453,7 +456,7 @@ internal fun cardFromHistory(row: JSONObject): SeriesCard? {
     return SeriesCard(
         seriesId = id,
         title = title,
-        cover = row.optString("cover"),
+        cover = Api.imgProxy(row.optString("cover")),
         episodeCount = row.optInt("total"),
     )
 }
@@ -495,6 +498,7 @@ fun FavoriteScreen(onOpen: (String) -> Unit, onLogin: () -> Unit = {}) {
                 cloudFailed = true
             } else {
                 cards.addAll(fresh)
+                warmCovers(fresh)
                 Store.replaceCards(Store.KEY_FAVORITE, fresh)
             }
         } finally {

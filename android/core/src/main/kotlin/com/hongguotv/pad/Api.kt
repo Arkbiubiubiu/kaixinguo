@@ -208,13 +208,38 @@ object Api {
     /** 统一开连接：走标准证书校验（各域名都用真证书，不再放行自签）。 */
     private fun URL.open(): HttpURLConnection = openConnection() as HttpURLConnection
 
+    private const val LAN_SELF_BASE = "http://192.168.1.54:8080"
+    @Volatile private var lanCheckedAt = 0L
+    @Volatile private var lanReachable = false
+
+    /** 局域网服务器可用性探测：60 秒内不重复探测；首次用 250ms 极短超时后台探测，绝不在主线程死等。 */
+    private fun lanBaseOrNull(): String? {
+        if (PLAY_TOKEN.isBlank()) return null
+        val now = System.currentTimeMillis()
+        if (now - lanCheckedAt < 60_000L) return if (lanReachable) LAN_SELF_BASE else null
+        lanCheckedAt = now
+        val ok = runCatching {
+            val conn = URL("$LAN_SELF_BASE/version-tv.json").openConnection() as java.net.HttpURLConnection
+            try {
+                conn.connectTimeout = 180
+                conn.readTimeout = 400
+                conn.requestMethod = "GET"
+                conn.responseCode == 200
+            } finally {
+                conn.disconnect()
+            }
+        }.getOrDefault(false)
+        lanReachable = ok
+        return if (ok) LAN_SELF_BASE else null
+    }
+
     private fun serverBases(): List<String> {
-        // 前两条(樱花主线/备线)按天对调顺序，实现"每天轮换"；其余(CF兜底)永远排最后。
         val ordered = rotateDaily(PLAY_BASES)
+        val lan = lanBaseOrNull()
+        val merged = if (lan != null) listOf(lan) + ordered.filter { it != lan } else ordered
         val pref = preferredBase
-        // preferredBase 只对"非前两条"生效，避免破坏每天的轮换顺序
-        if (pref != null && pref !in ordered.take(2)) return listOf(pref) + ordered.filter { it != pref }
-        return ordered
+        if (pref != null) return listOf(pref) + merged.filter { it != pref }
+        return merged
     }
 
     /** 前两条(樱花线)按 UTC 天数奇偶对调，每条线每 24 小时轮到一次主用。 */
@@ -2459,7 +2484,7 @@ object Api {
                     JSONObject()
                         .put("seriesId", sid)
                         .put("title", title)
-                        .put("cover", o.optString("thumb_url"))
+                        .put("cover", imgProxy(o.optString("thumb_url")))
                         .put("episode", o.optInt("vid_index", 0).coerceAtLeast(0) + 1)
                         .put("total", o.optInt("episode_cnt", 0))
                         // 云端带的「这一集看到第几秒」：跨端续播就靠它（安卓/Windows 共用）
@@ -2507,7 +2532,7 @@ object Api {
                     JSONObject()
                         .put("seriesId", sid)
                         .put("title", title)
-                        .put("cover", o.optString("thumb_url"))
+                        .put("cover", imgProxy(o.optString("thumb_url")))
                         .put("episode", o.optInt("vid_index", 0).coerceAtLeast(0) + 1)
                         .put("total", o.optInt("episode_cnt", 0))
                         .put("positionMs", o.optLong("current_play_position", 0L))

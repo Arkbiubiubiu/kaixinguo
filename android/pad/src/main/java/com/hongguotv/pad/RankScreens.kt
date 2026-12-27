@@ -145,55 +145,27 @@ fun RankScreen(
     }
 
     LaunchedEffect(rankRetry) {
-        // 榜单菜单由服务器下发（官方上新榜、改筛选项，这里不用改代码就能跟上）；
-        // 拿不到会退回内置表，页面至少还能用
-        val (t, reservedNow) = coroutineScope {
-            val meta = async {
-                runInterruptible(Dispatchers.IO) {
-                    runCatching { Api.rankMeta() }.getOrDefault(emptyList())
+        val t = runInterruptible(Dispatchers.IO) {
+            runCatching { Api.rankMeta() }.getOrDefault(emptyList())
+        }
+        if (t.isNotEmpty()) {
+            tabs.clear()
+            tabs.addAll(t)
+            metaAt = System.currentTimeMillis()
+            val ti = tabIdx.coerceIn(tabs.indices)
+            if (ti != tabIdx) tabIdx = ti
+            val subs = tabs[ti].subs
+            val si = if (subs.isEmpty()) 0 else subIdx.coerceIn(subs.indices)
+            if (si != subIdx) subIdx = si
+        }
+        // 预约状态图标后台异步补，绝不阻塞榜单首屏，失败也不再让榜单整页报错
+        if (Store.loggedIn) {
+            launch {
+                val ids = withContext(Dispatchers.IO) {
+                    runCatching { Api.reserveIdsOrNull() }.getOrNull()
                 }
+                if (ids != null) reservedIds = ids
             }
-            val reserved = async {
-                if (Store.loggedIn) {
-                    runInterruptible(Dispatchers.IO) {
-                        runCatching { Api.reserveIdsOrNull() }.getOrNull()
-                    }
-                } else {
-                    Store.ids(Store.KEY_RESERVE).toSet()
-                }
-            }
-            meta.await() to reserved.await()
-        }
-        if (reservedNow == null) {
-            loading = false
-            error = "收藏/预约状态没同步出来（网络问题）"
-            return@LaunchedEffect
-        }
-        tabs.clear()
-        tabs.addAll(t)
-        reservedIds = reservedNow
-        metaAt = System.currentTimeMillis()
-        if (t.isEmpty()) {
-            loading = false
-            error = "榜单菜单没加载出来（网络问题）"
-            return@LaunchedEffect
-        }
-        // 记忆里的下标可能因为上游改榜而越界：钳回去，别让页面卡在空分类上
-        val ti = tabIdx.coerceIn(tabs.indices)
-        if (ti != tabIdx) tabIdx = ti
-        val subs = tabs[ti].subs
-        val si = if (subs.isEmpty()) 0 else subIdx.coerceIn(subs.indices)
-        if (si != subIdx) subIdx = si
-        // 筛选/月榜的 id 在新一份菜单里不存在了（上游撤了某项）就清掉，
-        // 否则会带着一个不认识的参数去请求，落回空榜
-        val subNow = subs.getOrNull(si)
-        if (panelSel.isNotEmpty() &&
-            subNow?.panels.orEmpty().none { p -> p.items.any { it.id == panelSel } }
-        ) {
-            panelSel = ""
-        }
-        if (monthSel.isNotEmpty() && subNow?.months.orEmpty().none { it.id == monthSel }) {
-            monthSel = ""
         }
     }
 
@@ -205,30 +177,20 @@ fun RankScreen(
     // key 里必须带 tabs.size：分类表是异步填的，首帧还是空。
     // 但**空分类时直接不发请求** —— 否则会先用空分类画一版「全站榜」，
     // 等分类到位再整页清空重来，列表闪一下、焦点也被打散。
-    LaunchedEffect(tabIdx, subIdx, tabs.size, panelSel, monthSel, rankRetry) {
-        if (tabs.isEmpty()) return@LaunchedEffect
-        // 分类表刚加载/上游改榜：先等钳位 effect 把越界下标改回来
-        val ti = tabIdx.coerceIn(tabs.indices)
-        val subsNow = tabs[ti].subs
+    LaunchedEffect(tabIdx, subIdx, panelSel, monthSel, rankRetry) {
+        // tabs 为空时先用内置分类表算出当前 genre/sub，让首屏榜单请求与 rankMeta 并发同发，不等菜单！
+        val sourceTabs = if (tabs.isNotEmpty()) tabs else Api.rankSelectors()
+        val ti = tabIdx.coerceIn(sourceTabs.indices)
+        val subsNow = sourceTabs[ti].subs
         val si = if (subsNow.isEmpty()) 0 else subIdx.coerceIn(subsNow.indices)
-        if (ti != tabIdx || si != subIdx) {
+        if (tabs.isNotEmpty() && (ti != tabIdx || si != subIdx)) {
             tabIdx = ti
             subIdx = si
             RankMemo.tabIdx = ti
             RankMemo.subIdx = si
-            return@LaunchedEffect
         }
-        // 挂着过夜再切榜：元数据超过 1 分钟就重拉一次，描述行别停在昨天
-        if (System.currentTimeMillis() - metaAt > 60_000) {
-            val fresh = runInterruptible(Dispatchers.IO) {
-                runCatching { Api.rankMeta() }.getOrDefault(emptyList())
-            }
-            if (fresh.isNotEmpty()) {
-                tabs.clear()
-                tabs.addAll(fresh)
-                metaAt = System.currentTimeMillis()
-            }
-        }
+        val curTab = sourceTabs.getOrNull(ti)
+        val curSub = subsNow.getOrNull(si)
         loading = true
         error = null
         hasMore = true
@@ -238,9 +200,9 @@ fun RankScreen(
         cards.clear()
         persons.clear()
         // 演员大类走人员榜接口，别用解析剧集的那套（那样永远是空的，就是之前的「榜单加载失败」）
-        if (tab?.id == "ranklist_celebrity") {
+        if (curTab?.id == "ranklist_celebrity") {
             val list = runInterruptible(Dispatchers.IO) {
-                runCatching { Api.rankActors(tab.id, sub?.id ?: "") }.getOrDefault(emptyList())
+                runCatching { Api.rankActors(curTab.id, curSub?.id ?: "") }.getOrDefault(emptyList())
             }
             cards.clear()
             persons.clear()
@@ -252,11 +214,12 @@ fun RankScreen(
         }
         persons.clear()
         val page = runInterruptible(Dispatchers.IO) {
-            runCatching { Api.rank(0, "", reqGenre, reqSub, panelSel, monthSel) }.getOrNull()
+            runCatching { Api.rank(0, "", curTab?.id ?: reqGenre, curSub?.id ?: reqSub, panelSel, monthSel) }.getOrNull()
         }
         cards.clear()
         if (page != null && page.cards.isNotEmpty()) {
             cards.addAll(page.cards)
+            warmCovers(page.cards)
             session = page.sessionId
             offset = page.nextOffset
             hasMore = page.hasMore
@@ -801,3 +764,4 @@ internal fun Modifier.androidHorizontalScroll(): Modifier = this.horizontalScrol
 )
 
 // ---------------- 新剧 ----------------
+

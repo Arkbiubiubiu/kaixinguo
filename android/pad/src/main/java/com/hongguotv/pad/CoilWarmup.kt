@@ -18,6 +18,15 @@ object KxgImageLoaderFactory {
         val appContext = context.applicationContext
         coil.Coil.setImageLoader(
             ImageLoader.Builder(appContext)
+            .components {
+                add(coil.intercept.Interceptor { chain ->
+                    val req = chain.request
+                    val raw = req.data as? String
+                    val mapped = raw?.let(Api::imgProxy)
+                    val newReq = if (mapped != null && mapped != raw) req.newBuilder().data(mapped).build() else req
+                    chain.proceed(newReq)
+                })
+            }
             .memoryCache {
                 MemoryCache.Builder(appContext).maxSizePercent(0.20).build()
             }
@@ -54,6 +63,24 @@ object CoilWarmup {
                         .build(),
                 )
             }
+        }
+    }
+}
+
+fun warmCovers(items: List<SeriesCard>) {
+    if (items.isEmpty()) return
+    val ctx = Store.appContext
+    val loader = coil.Coil.imageLoader(ctx)
+    items.take(20).forEach { card ->
+        val url = Api.imgProxy(card.cover)
+        if (url.isBlank()) return@forEach
+        runCatching {
+            loader.enqueue(
+                ImageRequest.Builder(ctx)
+                    .data(url)
+                    .memoryCachePolicy(CachePolicy.DISABLED)
+                    .build(),
+            )
         }
     }
 }

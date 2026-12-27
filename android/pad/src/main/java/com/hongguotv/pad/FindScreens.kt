@@ -265,10 +265,10 @@ fun FindScreen(
         }
         loading = true
         var r: List<FilterRow> = emptyList()
-        for (attempt in 0 until 3) {
+        for (attempt in 0 until 2) {
             r = findNetworkIo(emptyList()) { Api.findRows(genreSel) }
             if (r.isNotEmpty()) break
-            if (attempt < 2) delay(1500L * (attempt + 1))
+            if (attempt < 1) delay(400L)
         }
         rows.clear()
         rows.addAll(r)
@@ -314,6 +314,7 @@ fun FindScreen(
         loadedKey = request
         if (page != null) {
             cards.addAll(page.cards)
+            warmCovers(page.cards)
             if (q != null) {
                 searchOffset = page.nextOffset
                 searchId = page.sessionId

@@ -125,6 +125,7 @@ fun NewDramaScreen(onOpen: (SeriesCard) -> Unit, onPlay: (String) -> Unit = {}) 
         }
         if (page != null && page.cards.isNotEmpty()) {
             cards.addAll(page.cards)
+            warmCovers(page.cards)
             session = page.sessionId
             offset = page.nextOffset
             hasMore = page.hasMore

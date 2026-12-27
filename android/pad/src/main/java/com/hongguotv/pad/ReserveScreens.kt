@@ -106,7 +106,7 @@ fun ReserveScreen(onOpen: (String) -> Unit, onPlay: (String) -> Unit = {}, onLog
             return@LaunchedEffect
         }
         runInterruptible(Dispatchers.IO) { runCatching { Api.reserveList() } }
-            .onSuccess { fresh -> cards.addAll(fresh) }
+            .onSuccess { fresh -> cards.addAll(fresh); warmCovers(fresh) }
             .onFailure { error = "预约列表没加载出来" }
         loading = false
     }
