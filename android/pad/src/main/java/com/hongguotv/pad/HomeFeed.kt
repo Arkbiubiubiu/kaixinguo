@@ -120,6 +120,7 @@ fun HomeScreen(onOpen: (SeriesCard) -> Unit) {
     var loadMoreNonce by remember { mutableStateOf(0) }
     var requestNonce by remember { mutableStateOf(0) }
     var excludeSeenOnNextLoad by remember { mutableStateOf(false) }
+    var userScrolledDown by remember { mutableStateOf(false) }
     var generation by remember { mutableStateOf(0) }
     var wasBackground by remember { mutableStateOf(false) }
     val grid = UiMemo.homeGrid
@@ -225,6 +226,7 @@ fun HomeScreen(onOpen: (SeriesCard) -> Unit) {
         val excludeSeen = excludeSeenOnNextLoad
         excludeSeenOnNextLoad = false
         UiMemo.homeTabName = tab.name
+        userScrolledDown = false
         cards = emptyList()
         cursor = null
         hasMore = true
@@ -302,7 +304,7 @@ fun HomeScreen(onOpen: (SeriesCard) -> Unit) {
                     added += fresh.size
                 }
             }
-            if (added >= 12 || !current.hasMore || current.cellId.isEmpty()) break
+            if (added >= 14 || !current.hasMore || current.cellId.isEmpty()) break
 
             val next = runInterruptible(Dispatchers.IO) {
                 runCatching {
@@ -399,17 +401,18 @@ fun HomeScreen(onOpen: (SeriesCard) -> Unit) {
         loadingMore = false
     }
 
-    // 竖向网格接近底部时自动补下一批，用户只需一直按方向下，不再需要末尾单独的「获取更多」卡片。
+    // 只有用户主动往下翻、快翻到最后一批时才补下一批；刚启动绝不自动连环补页。
     LaunchedEffect(tab, grid) {
         snapshotFlow {
             val info = grid.layoutInfo
-            (info.visibleItemsInfo.lastOrNull()?.index ?: -1) to info.totalItemsCount
+                Triple(userScrolledDown, info.visibleItemsInfo.lastOrNull()?.index ?: -1, info.totalItemsCount)
         }
             .distinctUntilChanged()
-            .collect { (lastVisible, total) ->
+            .collect { (scrolledDown, lastVisible, total) ->
                 if (
+                    scrolledDown &&
                     total > 0 &&
-                    lastVisible >= total - 9 &&
+                    lastVisible >= total - 2 &&
                     !loading &&
                     !loadingMore &&
                     loadMoreError == null &&
@@ -509,7 +512,15 @@ fun HomeScreen(onOpen: (SeriesCard) -> Unit) {
                     contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 2.dp, bottom = 24.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .onPreviewKeyEvent { event ->
+                            if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown) {
+                                userScrolledDown = true
+                            }
+                            false
+                        },
                 ) {
                     items(cards, key = { it.seriesId }) { card ->
                         HomeShelfCard(
