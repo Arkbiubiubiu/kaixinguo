@@ -101,6 +101,17 @@ object LogUploader {
     private fun uploadOnce(context: Context): Boolean =
         synchronized(uploadLock) { uploadOnceLocked(context) }
 
+    /** 崩溃退出前同步上传一次（阻塞当前崩溃线程最多约 3 秒），把刚写入的 FATAL 日志发出去。 */
+    fun requestUploadNowSync(context: Context) {
+        runCatching {
+            val t = Thread {
+                runCatching { uploadOnce(context) }
+            }
+            t.isDaemon = true
+            t.start()
+            t.join(2500L)
+        }
+    }
     private fun uploadOnceLocked(context: Context): Boolean {
         val file = File(context.filesDir, "app.log")
         if (!file.exists()) return true

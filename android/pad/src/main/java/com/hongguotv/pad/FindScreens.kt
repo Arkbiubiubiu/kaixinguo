@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -216,6 +218,7 @@ fun FindScreen(
     val chipEntry = remember { FocusRequester() }
     /** 筛选开关：默认收起时遥控器向下的首选落点 */
     val filterToggleFocus = remember { FocusRequester() }
+    val focusScope = rememberCoroutineScope()
     /** 最近搜索/联想首项的焦点请求器：有快捷词时 ↓ 先落到这里，再继续到筛选。 */
     val quickEntry = remember { FocusRequester() }
     // 搜索框自己画焦点框：它不是 clickable，套不到全站那套白色焦点框，
@@ -339,7 +342,6 @@ fun FindScreen(
         if (typing) keyboardController?.show()
         else if (isTv) keyboardController?.hide()
     }
-
     // 联想：输入 2 个字以上才开始问，250ms 防抖；TV 也保留，改为页内大按钮呈现，
     // 不用会抢焦点的小 Popup。
     LaunchedEffect(query.text, searchQuery) {
@@ -356,24 +358,67 @@ fun FindScreen(
         suggest.addAll(words)
     }
 
+    /** 安全更新输入框文字：光标永远夹在 [0, text.length] 内，绝不让旧光标（如14）落到短文本（如3字/空串）上触发 bringSelectionEndIntoView 越界闪退。 */
+    fun safeSetQuery(text: String) {
+        val clean = text
+        val pos = clean.length
+        query = TextFieldValue(clean, TextRange(pos))
+        FindMemo.query = clean
+    }
+
+    /** 退出输入态后等普通文字框组合出来，把焦点还给它（普通框不连输入法，绝不会触发系统输入法 wtf）。 */
+    fun scopeForFocusLaunch() {
+        if (!isTv) return
+        focusScope.launch {
+            repeat(25) {
+                androidx.compose.runtime.withFrameNanos { }
+                val ok = if (entryFocus != null) {
+                    runCatching { entryFocus.requestFocus() }.isSuccess
+                } else {
+                    focusManager.moveFocus(FocusDirection.Up)
+                }
+                if (ok && searchFocused) return@launch
+                delay(80)
+            }
+        }
+    }
+
     fun submitSearch(raw: String) {
         val w = raw.trim()
         if (w.isNotEmpty()) {
-            // 新搜索先清结果，绝不让上一个关键词的卡片在本次请求期间继续冒充结果。
-            cards.clear()
+            val sameKeyword = searchQuery == w
+            // 同关键词重复点击保留当前结果不闪空；换词才清掉旧结果避免冒充。
+            if (!sameKeyword) cards.clear()
             loadedKey = ""
-            query = TextFieldValue(w, TextRange(w.length))
+            typing = false
+            focusManager.clearFocus()
+            safeSetQuery(w)
             Store.pushSearch(w)
             recentSearches = Store.searchHistory
-            FindMemo.query = w
             FindMemo.searchQuery = w
-            if (searchQuery == w) retryTick += 1 else searchQuery = w
+            if (sameKeyword) retryTick += 1 else searchQuery = w
             suggest.clear()
+            scopeForFocusLaunch()
         } else {
             FindMemo.searchQuery = null
             searchQuery = null
         }
         typing = false
+    }
+
+    // 电视全屏软键盘在按下返回时通常直接消费掉返回键并自行关闭，不会把 Key.Back 传给搜索框。
+    // 因此通过系统键盘可见性收口：进入输入态后只要键盘收起，就自动退回普通文字框并收回焦点。
+    val isImeVisible = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
+    var sawImeVisible by remember { mutableStateOf(false) }
+    LaunchedEffect(isImeVisible, typing) {
+        if (!isTv) return@LaunchedEffect
+        if (isImeVisible) {
+            sawImeVisible = true
+        } else if (typing && sawImeVisible) {
+            sawImeVisible = false
+            typing = false
+            scopeForFocusLaunch()
+        }
     }
 
 
@@ -471,10 +516,75 @@ fun FindScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Box(Modifier.weight(1f)) {
+                            if (isTv && !typing) {
+                                // 电视浏览态（未按确定打字）不挂载 BasicTextField！
+                                // 只读 BasicTextField 仍会向系统注册输入法会话，小米电视在窗口焦点切换
+                                // （如从找剧进播放页/返回）时报 InputMethodManager startInput...must not return null
+                                // 触发系统 Log.wtf 直接杀掉整个应用（DropBox 里的 data_app_wtf）。
+                                // 这里用普通可聚焦文字框呈现完全一致的外观和遥控器交互，绝不与输入法建立连接。
+                                Box(
+                                    modifier = Modifier
+                                        .then(if (entryFocus != null) Modifier.focusRequester(entryFocus) else Modifier)
+                                        .onFocusChanged {
+                                            searchFocused = it.isFocused
+                                            onSearchFocus(it.isFocused)
+                                        }
+                                        .clickable {
+                                            query = TextFieldValue(query.text, TextRange(query.text.length))
+                                            typing = true
+                                        }
+                                        .onPreviewKeyEvent { ev ->
+                                            if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                            when (ev.key) {
+                                                Key.DirectionCenter, Key.Enter -> {
+                                                    typing = true
+                                                    query = TextFieldValue(query.text, TextRange(query.text.length))
+                                                    true
+                                                }
+                                                Key.DirectionLeft -> focusManager.moveFocus(FocusDirection.Left)
+                                                Key.DirectionRight -> focusManager.moveFocus(FocusDirection.Right)
+                                                Key.DirectionUp -> focusManager.moveFocus(FocusDirection.Up)
+                                                Key.DirectionDown -> {
+                                                    val quick = if (quickWords.isNotEmpty()) runCatching { quickEntry.requestFocus() } else Result.failure(IllegalStateException())
+                                                    val filter = if (quick.isFailure && showFilter) runCatching { filterToggleFocus.requestFocus() } else Result.failure(IllegalStateException())
+                                                    val d = if (quick.isSuccess || filter.isSuccess) true else {
+                                                        runCatching { chipEntry.requestFocus() }.isSuccess || focusManager.moveFocus(FocusDirection.Down)
+                                                    }
+                                                    val nx = if (!d) focusManager.moveFocus(FocusDirection.Next) else false
+                                                    val rt = if (!d && !nx) focusManager.moveFocus(FocusDirection.Right) else false
+                                                    d || nx || rt
+                                                }
+                                                else -> false
+                                            }
+                                        }
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .clip(RoundedCornerShape(19.dp))
+                                        .background(PanelHi)
+                                        .border(
+                                            width = if (searchFocused) 3.dp else 0.dp,
+                                            color = if (searchFocused) Color.White else Color.Transparent,
+                                            shape = RoundedCornerShape(19.dp),
+                                        )
+                                        .padding(horizontal = 16.dp),
+                                    contentAlignment = Alignment.CenterStart,
+                                ) {
+                                    Text(
+                                        query.text.ifEmpty { "输入剧名 / 关键词" },
+                                        color = if (query.text.isEmpty()) TextDim else TextMain,
+                                        fontSize = 16.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            } else {
                             BasicTextField(
                                 value = query,
                                 onValueChange = {
-                                    query = it
+                                    val len = it.text.length
+                                    val s = it.selection.start.coerceIn(0, len)
+                                    val e = it.selection.end.coerceIn(0, len)
+                                    query = TextFieldValue(it.text, androidx.compose.ui.text.TextRange(s, e))
                                     FindMemo.query = it.text
                                 },
                                 textStyle = TextStyle(color = TextMain, fontSize = 16.sp),
@@ -509,8 +619,9 @@ fun FindScreen(
                                         if (isTv && it.isFocused && query.selection != TextRange(query.text.length)) {
                                             query = query.copy(selection = TextRange(query.text.length))
                                         }
-                                        // 焦点离开（按返回关掉键盘等）就退回选中态
-                                        if (!it.isFocused && typing) typing = false
+                                        // 注意：不要在这里因为「失去焦点」就自动把 typing 置回 false——
+                                        // 切换输入框/弹软键盘瞬间的焦点抖动会让输入框刚打开就自杀。
+                                        // 退出输入态只走显式的 Key.Back 拦截和 submitSearch。
                                     }
                                     .border(
                                         width = if (searchFocused) 3.dp else 0.dp,
@@ -534,6 +645,7 @@ fun FindScreen(
                                             Key.Back -> {
                                                 if (isTv && typing) {
                                                     typing = false
+                                                    scopeForFocusLaunch()
                                                     true
                                                 } else false
                                             }
@@ -583,6 +695,7 @@ fun FindScreen(
                                     }
                                 },
                             )
+                            }
                             if (!isTv && searchQuery == null && suggest.isNotEmpty()) {
                                 // 联想候选浮在输入框下面（Popup 不参与布局），
                                 // 和 Windows 一样是覆盖式下拉，不会把筛选区挤走

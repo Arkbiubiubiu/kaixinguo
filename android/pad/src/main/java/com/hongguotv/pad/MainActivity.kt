@@ -72,6 +72,26 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        // 全局崩溃兜底：任何未捕获异常（Java/协程）先把完整堆栈写进 app.log 并立刻同步上传到服务器，再交给系统默认处理。
+        // 防止 logcat 环形缓冲被冲掉或电视 ADB 掉线后拿不到闪退原因。
+        runCatching {
+            val prevHandler = Thread.getDefaultUncaughtExceptionHandler()
+            Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+                runCatching {
+                    val sw = java.io.StringWriter()
+                    throwable.printStackTrace(java.io.PrintWriter(sw))
+                    val msg = "FATAL thread=${thread.name} ${sw.toString().take(4000)}"
+                    android.util.Log.e("KxgFatal", msg)
+                    val line = "E/KxgFatal: $msg\n"
+                    java.io.FileOutputStream(java.io.File(filesDir, "app.log"), true).use { fos ->
+                        fos.write(line.toByteArray(Charsets.UTF_8))
+                        fos.fd.sync()
+                    }
+                    runCatching { LogUploader.requestUploadNowSync(applicationContext) }
+                }
+                prevHandler?.uncaughtException(thread, throwable)
+            }
+        }
         Store.init(this)
         // 清理旧追更任务/清缓存放在首屏数据返回后再跑，避免冷启动前几秒跟首屏抢 CPU/磁盘 IO
         // 日志定时回传（每 10 分钟发增量），电视上出问题我们也能主动看到
