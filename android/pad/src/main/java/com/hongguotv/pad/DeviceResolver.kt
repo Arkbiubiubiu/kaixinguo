@@ -20,20 +20,25 @@ object DeviceResolver {
 
     private var dir: File? = null
     @Volatile private var ready = false
+    private val initLock = Any()
     /** 初始化完成信号：启动时 init 在后台线程跑，第一次取流撞上就等它 */
     private val readyLatch = CountDownLatch(1)
 
     fun init(context: Context) {
-        val d = File(context.filesDir, "ohg").apply { mkdirs() }
-        // 清掉上次残留的档案（每个只用一次）
-        runCatching { d.listFiles()?.forEach { it.delete() } }
-        dir = d
-        ready = runCatching {
-            Core.touch()
-            true
-        }.getOrDefault(false)
-        readyLatch.countDown()
-        Log.d("PadResolver", "init ready=$ready dir=${d.absolutePath}")
+        if (ready) return
+        synchronized(initLock) {
+            if (ready) return
+            val d = File(context.applicationContext.filesDir, "ohg").apply { mkdirs() }
+            // 清掉上次残留的档案（每个只用一次）
+            runCatching { d.listFiles()?.forEach { it.delete() } }
+            dir = d
+            ready = runCatching {
+                Core.touch()
+                true
+            }.getOrDefault(false)
+            readyLatch.countDown()
+            Log.d("PadResolver", "init ready=$ready dir=${d.absolutePath}")
+        }
     }
 
     /**
@@ -42,6 +47,10 @@ object DeviceResolver {
      * 通常就能过。所以走到这一步失败时重试一次；超时/异常不重试，别让用户干等。
      */
     fun play(vid: String, want: Int): PlayInfo? {
+        if (!ready) {
+            // 懒触发：如果后台延后初始化还没轮到用户就点播了，马上启动初始化，绝不白等超时
+            runCatching { init(Store.appContext) }
+        }
         if (!ready) runCatching { readyLatch.await(6, TimeUnit.SECONDS) }
         if (!ready) return null
         repeat(2) { i ->

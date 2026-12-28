@@ -463,26 +463,34 @@ object Api {
      * 让页面显示错误/重试，绝不把旧列表摆上屏。
      */
     @Suppress("UNUSED_PARAMETER")
-    private fun fetchFreshText(url: String, refresh: Boolean = true): FreshText? {
+    private fun fetchFreshText(
+        url: String,
+        refresh: Boolean = true,
+        cancelChecker: (() -> Boolean)? = null,
+    ): FreshText? {
         val started = System.nanoTime()
         val path = safeRequestPath(url)
         Log.d("PadFresh", "start path=$path")
         // 1) 本机直连上游优先：少一跳中转和二次 JSON 解析（实测电视直连 ~800ms，绕公网中转 1.1~1.7s）
-        val directReply = runCatching {
-            executeBuffered(freshDirectHttpClient, buildDirectRequest(url, null, UA))
-        }.getOrNull()
-        if (Thread.currentThread().isInterrupted) return null
+        val directReply = executeCancelable(
+            freshDirectHttpClient,
+            buildDirectRequest(url, null, UA),
+            cancelChecker,
+        )
+        if (Thread.currentThread().isInterrupted || cancelChecker?.invoke() == true) return null
         val directText = directReply?.takeIf { it.code in 200..299 }?.let { reply ->
             runCatching { reply.decodedText() }.getOrNull()
         }.orEmpty()
         if (directText.isNotEmpty() && directReply != null) {
+            val trimmed = trimHeavySelectors(directText)
             Log.d(
                 "PadFresh",
                 "first=${directReply.firstPacketMs}ms total=${directReply.elapsedMs}ms " +
-                    "source=direct age=0 path=$path",
+                    "bytes=${directReply.bodyBytes.size}/${trimmed.length} source=direct age=0 path=$path",
             )
-            return FreshText(directText, 0.0)
+            return FreshText(trimmed, 0.0)
         }
+        if (cancelChecker?.invoke() == true) return null
         // 2) 本机直连失败时走服务器中转兜底（仍要求本次现取 age=0）
         val relay = viaServerUrlEx(url, refresh = true)
         if (relay != null && relay.text.isNotEmpty() && !relay.cached &&
@@ -497,6 +505,142 @@ object Api {
         }
         Log.d("PadFresh", "fail total=${elapsedMsSince(started)}ms path=$path")
         return null
+    }
+
+    /** 协程/线程取消时立即中断 OkHttp 连接，避免离开页面后旧请求还占满网络与 CPU。 */
+    private fun executeCancelable(
+        client: OkHttpClient,
+        request: Request,
+        cancelChecker: (() -> Boolean)?,
+    ): BufferedHttpReply? {
+        if (cancelChecker == null) {
+            return try {
+                executeBuffered(client, request)
+            } catch (t: Throwable) {
+                null
+            }
+        }
+        if (cancelChecker()) return null
+        val call = client.newCall(request)
+        val future = java.util.concurrent.CompletableFuture<BufferedHttpReply>()
+        val started = System.nanoTime()
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                future.completeExceptionally(e)
+            }
+            override fun onResponse(call: Call, response: Response) {
+                response.use { resp ->
+                    try {
+                        val headersAt = System.nanoTime()
+                        val bytes = resp.body?.bytes() ?: ByteArray(0)
+                        val finishedAt = System.nanoTime()
+                        future.complete(
+                            BufferedHttpReply(
+                                code = resp.code,
+                                bodyBytes = bytes,
+                                contentEncoding = resp.header("Content-Encoding"),
+                                firstPacketMs = (headersAt - started) / 1_000_000L,
+                                elapsedMs = (finishedAt - started) / 1_000_000L,
+                            ),
+                        )
+                    } catch (t: Throwable) {
+                        future.completeExceptionally(t)
+                    }
+                }
+            }
+        })
+        try {
+            while (true) {
+                try {
+                    val result = future.get(120, TimeUnit.MILLISECONDS)
+                    return result
+                } catch (_: java.util.concurrent.TimeoutException) {
+                    if (Thread.currentThread().isInterrupted || cancelChecker()) {
+                        call.cancel()
+                        future.cancel(true)
+                        return null
+                    }
+                }
+            }
+        } catch (e: InterruptedException) {
+            call.cancel()
+            Thread.currentThread().interrupt()
+            return null
+        } catch (e: Exception) {
+            return null
+        }
+    }
+
+    /**
+     * 列表接口的 cell_selector（嵌套筛选菜单）动辄 180KB，在 32 位电视上转完整 JSON 树会产生数万个临时对象触发长 GC。
+     * 列表解析完全不读 cell_selector，这里在构建 JSONObject 之前用纯字符串扫描把它的整块删掉（不解析内部 JSON）。
+     */
+    internal fun trimHeavySelectors(text: String): String {
+        if (text.length < 60_000 || !text.contains("\"cell_selector\"")) return text
+        val out = StringBuilder(text.length)
+        var i = 0
+        val n = text.length
+        val needle = "\"cell_selector\""
+        while (i < n) {
+            val idx = text.indexOf(needle, i)
+            if (idx < 0) {
+                out.append(text, i, n)
+                break
+            }
+            var j = idx + needle.length
+            while (j < n && text[j].isWhitespace()) j++
+            if (j >= n || text[j] != ':') {
+                out.append(text, i, idx + needle.length)
+                i = idx + needle.length
+                continue
+            }
+            j++
+            while (j < n && text[j].isWhitespace()) j++
+            if (j >= n || (text[j] != '{' && text[j] != '[')) {
+                out.append(text, i, j)
+                i = j
+                continue
+            }
+            val open = text[j]
+            val close = if (open == '{') '}' else ']'
+            var depth = 0
+            var inStr = false
+            var esc = false
+            while (j < n) {
+                val c = text[j]
+                if (inStr) {
+                    when {
+                        esc -> esc = false
+                        c == '\\' -> esc = true
+                        c == '"' -> inStr = false
+                    }
+                } else {
+                    when (c) {
+                        '"' -> inStr = true
+                        open -> depth++
+                        close -> if (--depth == 0) {
+                            j++
+                            break
+                        }
+                    }
+                }
+                j++
+            }
+            var after = j
+            while (after < n && text[after].isWhitespace()) after++
+            out.append(text, i, idx)
+            if (after < n && text[after] == ',') {
+                i = after + 1
+            } else {
+                val last = out.lastIndexOf(',')
+                if (last >= 0 && out.substring(last + 1).all { it.isWhitespace() }) {
+                    out.setLength(last)
+                }
+                i = j
+            }
+        }
+        val s = out.toString()
+        return runCatching { JSONObject(s); s }.getOrDefault(text)
     }
 
     /** 服务器代取（需要签名的接口，服务器侧代签）。 */
@@ -1376,6 +1520,7 @@ object Api {
         offset: Int,
         seen: Collection<String>,
         refresh: Boolean = true,
+        cancelChecker: (() -> Boolean)? = null,
     ): FeedPage = cellChange(
         "/reading/bookapi/bookmall/cell/change/v",
         linkedMapOf(
@@ -1387,6 +1532,7 @@ object Api {
             "filter_ids" to seen.take(60).joinToString(","),
         ),
         refresh = refresh,
+        cancelChecker = cancelChecker,
     )
 
     /**
@@ -1515,6 +1661,7 @@ object Api {
         params: LinkedHashMap<String, String>,
         allowEmptySession: Boolean = false,
         refresh: Boolean = true,
+        cancelChecker: (() -> Boolean)? = null,
     ): FeedPage {
         val sessionIdIn = params["session_id"] ?: ""
         val qs = baseQuery() + params.entries
@@ -1523,7 +1670,7 @@ object Api {
             "&cell_sub_id=0&client_template=7&is_horizontal_screen=false&limit=0" +
             "&need_personal_recommend=1&screen_width_px=1078&genre=0&genre_type=0" +
             "&unlimited_selector_change_type=" + if (params["offset"] == "0") "2" else "1"
-        val fresh = fetchFreshText("$HOST$path?$qs", refresh)
+        val fresh = fetchFreshText("$HOST$path?$qs", refresh, cancelChecker)
             ?: return FeedPage(sessionId = sessionIdIn)
         val text = fresh.text
         val data = runCatching { JSONObject(text).optJSONObject("data") }.getOrNull()
@@ -1726,16 +1873,22 @@ object Api {
         return null
     }
 
-    /** 本机签名直发（兜底路径）。 */
+    /** 本机签名直发：先用设备本地签名（省一次网络代签往返），失败再退服务器代签。 */
     private fun directSignedPost(path: String, body: JSONObject): JSONObject? = runCatching {
+        val rawBody = body.toString()
+        LocalSign.sign(LAND_ORIGIN, path, JSONArray(), rawBody)?.let { (url, headers) ->
+            val text = requestWithHeaders(url, rawBody, headers, client = freshDirectHttpClient)
+            val obj = runCatching { JSONObject(text) }.getOrNull()
+            if (obj != null && obj.optInt("code", -1) == 0) return obj
+        }
         // 必须走 signEndpoint：签名地址留空（公开版）时要回落到内置本地签名。
         // 以前这里直接拼 "$signUrl/sign"，空地址会变成 "/sign" 非法 URL，
         // 结果 landpage 全挂——找剧筛选面板只剩体裁、列表永远是 0 条。
-        val (url, headers) = signEndpoint(LAND_ORIGIN, path, JSONArray(), body.toString())
+        val (url, headers) = signEndpoint(LAND_ORIGIN, path, JSONArray(), rawBody)
             ?: return null
         val text = requestWithHeaders(
             url = url,
-            body = body.toString(),
+            body = rawBody,
             headers = headers,
             client = freshDirectHttpClient,
         )
@@ -1771,7 +1924,12 @@ object Api {
             body.put("select_items", JSONObject().put("genre", JSONArray().put(genreId)))
         }
         val rows = LinkedHashMap<String, JSONObject>()
-        val lp = landpage(body)
+        // 面板主接口与频道维度互不依赖：并发同时发，不再串行等两轮网络。
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
+        val lpFuture = pool.submit(java.util.concurrent.Callable { landpage(body) })
+        val dimsFuture = pool.submit(java.util.concurrent.Callable { genreDimensions(genreId) })
+        val lp = runCatching { lpFuture.get(6, java.util.concurrent.TimeUnit.SECONDS) }.getOrNull()
+        pool.shutdown()
         Log.d("FindRows", "landpage=${lp != null}")
         lp?.optJSONObject("data")?.optJSONArray("selector_rows")?.let { arr ->
             for (i in 0 until arr.length()) {
@@ -1780,7 +1938,7 @@ object Api {
             }
         }
         Log.d("FindRows", "panel rows=${rows.keys}")
-        val dims = genreDimensions(genreId)
+        val dims = runCatching { dimsFuture.get(4, java.util.concurrent.TimeUnit.SECONDS) }.getOrNull().orEmpty()
         Log.d("FindRows", "dims keys=${dims.keys}")
         val out = mutableListOf<FilterRow>()
         var genre = itemsOf(rows["genre"])
@@ -2675,8 +2833,10 @@ object Api {
         return code == 0
     }
 
-    fun historySync(): Boolean {        // 官方观看历史（与官方 App / Windows 版同源，条数最全）
-        val official = runCatching { officialHistory(3) }.getOrDefault(emptyList())
+    fun historySync(): Boolean {
+        // 后台进度同步只需最近活跃的官方第 1 页（上游单页最小固定 ~494 条），
+        // 没必要每次后台同步都连拉 3 页共 1500 条（解压 1.4MB JSON，触发长 GC 抢前台 CPU）。
+        val official = runCatching { officialHistory(1) }.getOrDefault(emptyList())
         // 自建桶（原版 APK 走这个，作为补充与回写通道）
         var legacy: List<JSONObject> = emptyList()
         var writeUrl: String? = null
@@ -2836,53 +2996,103 @@ object Api {
      * 先一次请求官方书架拿 ID，再按 40 个一批走服务器批量卡片接口拿标题/封面/集数；
      * 只对批量接口没返回有效标题的极少数 ID 补拉详情，避免逐个拉详情导致超时/空列表。
      */
-    fun cloudShelf(): List<SeriesCard> {
+    fun cloudShelf(onBatch: ((List<SeriesCard>) -> Unit)? = null): List<SeriesCard> {
         val pairs = cloudShelfPairs()
         if (pairs.isEmpty()) return emptyList()
         val ids = pairs.map { it.first }.distinct()
         val batch = java.util.concurrent.ConcurrentHashMap<String, SeriesCard>()
-        ids.chunked(40).forEach { chunk ->
-            runCatching {
-                val enc = java.net.URLEncoder.encode(chunk.joinToString(","), "UTF-8")
-                for (base in serverBases()) {
-                    val text = runCatching { get(base.trimEnd('/') + "/api/shelf-cards?ids=" + enc) }.getOrNull()
-                    if (text.isNullOrEmpty()) continue
-                    val items = runCatching { JSONObject(text).optJSONArray("items") }.getOrNull() ?: continue
-                    for (i in 0 until items.length()) {
-                        val o = items.optJSONObject(i) ?: continue
-                        val sid = o.optString("seriesId").ifEmpty { o.optString("series_id") }
-                        val title = o.optString("title")
-                        if (sid.isNotEmpty() && title.isNotEmpty()) {
-                            batch[sid] = SeriesCard(
-                                seriesId = sid,
-                                title = title,
-                                cover = imgProxy(o.optString("cover")),
-                                episodeCount = o.optInt("total", 0),
-                                playText = o.optString("playText"),
-                            )
+        // 多批并发拉服务器批量卡片（局域网 192.168.1.54 优先），每拿到一批立刻回调上屏。
+        val chunks = ids.chunked(60)
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(minOf(4, chunks.size.coerceAtLeast(1)))
+        val lock = Any()
+        try {
+            val futures = chunks.map { chunk ->
+                pool.submit {
+                    runCatching {
+                        val enc = java.net.URLEncoder.encode(chunk.joinToString(","), "UTF-8")
+                        for (base in serverBases()) {
+                            if (Thread.currentThread().isInterrupted) return@runCatching
+                            val url = base.trimEnd('/') + "/api/shelf-cards?ids=" + enc
+                            val conn = (java.net.URL(url).openConnection() as java.net.HttpURLConnection)
+                            val text = try {
+                                conn.connectTimeout = if (base.contains("192.168.")) 600 else 2500
+                                conn.readTimeout = if (base.contains("192.168.")) 3500 else 6000
+                                if (conn.responseCode != 200) continue
+                                conn.inputStream.bufferedReader().use { it.readText() }
+                            } finally {
+                                conn.disconnect()
+                            }
+                            if (text.isEmpty()) continue
+                            val items = runCatching { JSONObject(text).optJSONArray("items") }.getOrNull() ?: continue
+                            val newCards = ArrayList<SeriesCard>()
+                            synchronized(lock) {
+                                for (i in 0 until items.length()) {
+                                    val o = items.optJSONObject(i) ?: continue
+                                    val sid = o.optString("seriesId").ifEmpty { o.optString("series_id") }
+                                    val title = o.optString("title")
+                                    if (sid.isNotEmpty() && title.isNotEmpty() && batch[sid] == null) {
+                                        val c = SeriesCard(
+                                            seriesId = sid,
+                                            title = title,
+                                            cover = imgProxy(o.optString("cover")),
+                                            episodeCount = o.optInt("total", 0),
+                                            playText = o.optString("playText"),
+                                        )
+                                        batch[sid] = c
+                                        newCards.add(c)
+                                    }
+                                }
+                            }
+                            if (newCards.isNotEmpty() && onBatch != null) onBatch(newCards)
+                            if (batch.size >= ids.size) break
                         }
                     }
-                    if (batch.size >= ids.size) break
                 }
             }
+            futures.forEach { runCatching { it.get(7, java.util.concurrent.TimeUnit.SECONDS) } }
+        } finally {
+            pool.shutdownNow()
         }
-        val missingIds = ids.filter { batch[it] == null }
+        onBatch?.let { cb ->
+            val ordered = pairs.mapNotNull { (id, _) -> batch[id] }
+            if (ordered.isNotEmpty()) cb(ordered)
+        }
+        // 批量接口已经明确查过但没给标题的 ID，基本都是上游已下架剧（101001）；
+        // 不再逐个去拉详情干等 3 秒，只在「批量接口整体连不上」导致一张都没拿到时才走详情兜底。
+        val missingIds = if (batch.isEmpty()) ids.filter { batch[it] == null } else emptyList()
         if (missingIds.isNotEmpty()) {
-            val pool = java.util.concurrent.Executors.newFixedThreadPool(minOf(4, missingIds.size))
+            val detailPool = java.util.concurrent.Executors.newFixedThreadPool(minOf(4, missingIds.size))
             try {
-                val tasks = missingIds.map { id ->
-                    java.util.concurrent.Callable {
-                        runCatching { fetchSeriesDetailFresh(id) }.getOrNull()
-                            ?.takeIf { it.title.isNotBlank() }
-                            ?.let { detail -> batch[id] = cardOfDetail(detail) }
+                // 缺失条目后台并行补，但最多等 3 秒：上游已下架/查无此剧的不再阻塞页面“刷新中”状态
+                val futs = missingIds.map { id ->
+                    detailPool.submit {
+                        runCatching { fetchSeriesData(id) }.getOrNull()?.let { vd ->
+                            val t = vd.optString("series_title").ifEmpty { vd.optString("title") }
+                            if (t.isNotEmpty()) {
+                                val c = SeriesCard(
+                                    seriesId = id,
+                                    title = t,
+                                    cover = imgProxy(vd.optString("series_cover").ifEmpty { vd.optString("cover") }),
+                                    episodeCount = vd.optInt("episode_cnt", 0),
+                                )
+                                batch[id] = c
+                                if (onBatch != null) onBatch(listOf(c))
+                            }
+                        }
                     }
                 }
-                pool.invokeAll(tasks, 15, java.util.concurrent.TimeUnit.SECONDS)
+                val deadline = System.currentTimeMillis() + 3000L
+                futs.forEach { f ->
+                    val left = deadline - System.currentTimeMillis()
+                    if (left > 0) runCatching { f.get(left, java.util.concurrent.TimeUnit.MILLISECONDS) }
+                }
             } finally {
-                pool.shutdownNow()
+                detailPool.shutdownNow()
             }
         }
-        return pairs.mapNotNull { (id, _) -> batch[id] }
+        val result = pairs.mapNotNull { (id, _) -> batch[id] }
+        onBatch?.invoke(result)
+        return result
     }
 
     /** 收藏 ID 按收藏时间倒序；用于收藏页逐批拉本次最新详情。 */

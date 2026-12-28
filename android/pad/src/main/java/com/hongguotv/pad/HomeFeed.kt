@@ -296,27 +296,35 @@ fun HomeScreen(onOpen: (SeriesCard) -> Unit) {
             warmHomeCovers(merged0, context)
         }
 
-        if (first.hasMore && first.cellId.isNotEmpty() && cards.size < 14) {
+        if (first.hasMore && first.cellId.isNotEmpty() && cards.size < 14 && generation == myGeneration) {
             val baseOff = first.nextOffset.coerceAtLeast(3)
-            val offsets = listOf(baseOff, baseOff + 6, baseOff + 12, baseOff + 18)
-            val batches = kotlinx.coroutines.coroutineScope {
-                offsets.map { off ->
-                    async {
-                        runInterruptible(Dispatchers.IO) {
-                            runCatching {
-                                Api.feedNext(
-                                    tabType = tab.tabType,
-                                    cellId = first.cellId,
-                                    planId = first.planId,
-                                    sessionId = first.sessionId,
-                                    offset = off,
-                                    seen = seen.toList(),
-                                    refresh = true,
-                                )
-                            }.getOrNull()
+            // 并发 3 路足够凑满 14 张；用 SupervisorJob 子协程保证离开首页（LaunchedEffect 取消）时立即停掉后续解析。
+            val genOk: () -> Boolean = { generation == myGeneration }
+            val batches = try {
+                kotlinx.coroutines.coroutineScope {
+                    val offsets = listOf(baseOff, baseOff + 6, baseOff + 12)
+                    offsets.map { off ->
+                        async {
+                            runInterruptible(Dispatchers.IO) {
+                                if (!genOk()) return@runInterruptible null
+                                runCatching {
+                                    Api.feedNext(
+                                        tabType = tab.tabType,
+                                        cellId = first.cellId,
+                                        planId = first.planId,
+                                        sessionId = first.sessionId,
+                                        offset = off,
+                                        seen = seen.toList(),
+                                        refresh = true,
+                                        cancelChecker = { !genOk() || Thread.currentThread().isInterrupted },
+                                    )
+                                }.getOrNull()
+                            }
                         }
-                    }
-                }.mapNotNull { it.await() }
+                    }.mapNotNull { it.await() }
+                }
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
             }
             if (generation != myGeneration) return@LaunchedEffect
             val combined = batches.flatMap { it.cards }.distinctBy { it.seriesId }
@@ -523,7 +531,19 @@ fun HomeScreen(onOpen: (SeriesCard) -> Unit) {
                             onClick = { onOpen(card) },
                         )
                     }
-                    if (loadingMore || loadMoreError != null) {
+                    // 首批只来了 3 张时，后面补齐一排骨架占位卡（与真实卡同高），避免只有 3 张+右侧大片空白断层
+                    if (loadingMore && cards.size < (if (isTv) 7 else 5)) {
+                        val cols = if (isTv) 7 else 5
+                        items((cols - cards.size), key = { "home_skeleton_$it" }) {
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(0.62f)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Panel),
+                            )
+                        }
+                    } else if (loadingMore || loadMoreError != null) {
                         item(
                             key = "home-load-footer",
                             span = { GridItemSpan(maxLineSpan) },

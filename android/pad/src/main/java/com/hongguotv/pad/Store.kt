@@ -41,7 +41,11 @@ object Store : AccountState {
         purgeLegacyContentCaches()
         migrateHistorySchema()
         // 2026-12-19：换账号遗留的 progress_ 孤儿（历史清单里没有的）→ 清掉，详情页不再显示旧账号的「看到第N集」
-        runCatching { HistoryStore.purgeOrphanProgress() }
+        // 移出主线程并延后执行：避免冷启动第一帧就扫 1500 条历史和几千个 SharedPreferences 键卡 UI。
+        Thread {
+            try { Thread.sleep(15_000L) } catch (_: InterruptedException) {}
+            runCatching { HistoryStore.purgeOrphanProgress() }
+        }.apply { isDaemon = true; name = "purge-orphan-progress" }.start()
     }
 
     private fun purgeLegacyContentCaches() {

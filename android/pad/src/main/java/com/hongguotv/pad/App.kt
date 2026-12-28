@@ -104,7 +104,7 @@ fun App() {
     var update by remember { mutableStateOf<UpdateInfo?>(null) }
     LaunchedEffect(Unit) {
         FreshHomeBootstrap.awaitFirstFresh()
-        kotlinx.coroutines.delay(3_000L)
+        kotlinx.coroutines.delay(8_000L)
         update = runCatching { Updater.check(Store.appContext) }.getOrNull()
     }
     update?.let { info -> UpdateDialog(info) { update = null } }
@@ -118,7 +118,7 @@ fun App() {
     }
     LaunchedEffect(Unit) {
         FreshHomeBootstrap.awaitFirstFresh()
-        kotlinx.coroutines.delay(3_000L)
+        kotlinx.coroutines.delay(8_000L)
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             runCatching { NoticeCenter.load() }
             runCatching { Api.fetchFlags() }

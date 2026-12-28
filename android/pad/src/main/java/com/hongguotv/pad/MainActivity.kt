@@ -38,6 +38,8 @@ class MainActivity : ComponentActivity() {
         var deepSeries: String? = null
         var deepEp: Int = 0
         var deepPairCode: String? = null
+        @Volatile private var didStartupBackgroundTasks = false
+        @Volatile private var stoppedToBackground = false
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -103,23 +105,30 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         AppLifecycle.inBackground.value = true
+        stoppedToBackground = true
     }
 
     override fun onResume() {
         super.onResume()
+        if (didStartupBackgroundTasks && !stoppedToBackground) {
+            return
+        }
+        stoppedToBackground = false
         lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            kotlinx.coroutines.delay(5_000L)
             runCatching {
                 val updated = Api.refreshPairState()
                 if (updated) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                    Api.historySyncAsync(force = true)
+                    Api.historySyncAsync()
                 }
             }
         }
         lifecycleScope.launch {
             FreshHomeBootstrap.awaitFirstFresh()
+            kotlinx.coroutines.delay(10_000L)
             Api.historySyncAsync()
-            // 首屏出来后再做非紧急后台初始化：Go 取流核心、缓存清理、旧追更任务清理
-            kotlinx.coroutines.delay(3_000L)
+            didStartupBackgroundTasks = true
+            kotlinx.coroutines.delay(2_000L)
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 runCatching { DeviceResolver.init(applicationContext) }
                 runCatching { Store.autoCleanCache(applicationContext) }
@@ -129,6 +138,7 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
 }
 
 

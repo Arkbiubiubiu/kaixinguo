@@ -126,9 +126,9 @@ internal fun HistoryTab(filter: Int, setFilter: (Int) -> Unit, onPlay: (String, 
             loading = false
             return@LaunchedEffect
         }
-        // 分页增量：官方第1页到 → 立即显示可操作；后续页 diffUpdate 原地追加；自建桶并行合并。
-        // 合并一律用 App.state.mergeHistory(累计官方 + 自建桶)，规则与 historySync 完全一致，
-        // 所以最终集合 == 现在 historySync（只是分几批显示真实官方数据，不是旧缓存快照）。
+        // 分页增量：官方第1页到 → 立即显示可操作；后续页原地追加；自建桶并行合并。
+        // 只展示本次请求新拿到的官方页 + 自建桶（HistoryStore.mergeTransient 纯内存合并），
+        // 不混入本地 1500 条旧历史，也不在主流程里反复把 1500 条历史写进 SharedPreferences。
         val channel = kotlinx.coroutines.channels.Channel<Any>(kotlinx.coroutines.channels.Channel.UNLIMITED)
         // 官方第1页与自建桶各自独立并发回传：官方首屏一到立即显示，绝不卡在等 1500 条自建桶下载
         launch {
@@ -139,15 +139,17 @@ internal fun HistoryTab(filter: Int, setFilter: (Int) -> Unit, onPlay: (String, 
                 }
                 channel.trySend(HistLegacyMsg(legacy))
             }
+            // 首屏先拉官方第 1 页（约 494 条最新，上游最小页就是这么大）+ 自建桶，1 秒内出首屏；
+            // 第 2、3 页旧历史等首屏显示出来、用户不忙时后台再补，不让两包 460KB JSON 卡住首屏。
             runInterruptible(Dispatchers.IO) {
                 runCatching {
-                    Api.officialHistoryIncremental(3) { items, _ ->
+                    Api.officialHistoryIncremental(1) { items, _ ->
                         channel.trySend(HistPageMsg(items, false))
                     }
                 }
             }
-            // 官方页拉完后，自建桶最多再宽限 2.5 秒合并，否则先用已到的官方页显示（不让桶拖死历史首屏）
-            kotlinx.coroutines.withTimeoutOrNull(2_500L) { legacyJob.join() }
+            // 自建桶最多再宽限 1.5 秒合并，否则先用已到的官方页显示（不让桶拖死历史首屏）
+            kotlinx.coroutines.withTimeoutOrNull(1_500L) { legacyJob.join() }
             channel.close()
         }
         val acc = ArrayList<JSONObject>()
@@ -159,9 +161,7 @@ internal fun HistoryTab(filter: Int, setFilter: (Int) -> Unit, onPlay: (String, 
                 is HistPageMsg -> acc.addAll(msg.items)
                 is HistLegacyMsg -> legacyItems = msg.items
             }
-            val merged = withContext(Dispatchers.IO) {
-                runCatching { App.state.mergeHistory(acc + legacyItems) }.getOrNull()
-            } ?: continue
+            val merged = HistoryStore.mergeTransient(acc + legacyItems)
             if (merged.isNotEmpty()) anyReal = true
             // 首次有数据一次性铺（=最新官方第1页+桶的合并结果）；之后原地对齐追加，不 clear/不重建
             if (rows.isEmpty()) {
@@ -172,30 +172,15 @@ internal fun HistoryTab(filter: Int, setFilter: (Int) -> Unit, onPlay: (String, 
                 rows.diffUpdate(merged) { it.optString("seriesId") }
             }
         }
+        // 本地落盘放后台统一做一次（把本次新数据合进本地进度缓存，供详情页续播判断），不阻塞显示
+        if (acc.isNotEmpty() || legacyItems.isNotEmpty()) {
+            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                runCatching { App.state.mergeHistory(acc + legacyItems) }
+            }
+        }
         // 失败/中断：保留已显示的真实页；只有确实一条没拿到才标记失败态
         syncFailed = !anyReal
         loading = false
-        // 老数据里 cover 为空顺手补一次（保持原行为）
-        if (rows.any { it.optString("cover").isEmpty() }) {
-            val fixed = runInterruptible(Dispatchers.IO) {
-                runCatching { HistoryApi.backfillCovers() }.getOrDefault(0)
-            }
-            if (fixed > 0) {
-                // 只回填刚补到的封面，不能用本地历史整体替换刚拉下来的官方最新行。
-                val coverById = Store.history().associate {
-                    it.optString("seriesId") to it.optString("cover")
-                }
-                for (i in rows.indices) {
-                    val row = rows[i]
-                    val id = row.optString("seriesId")
-                    if (row.optString("cover").isEmpty()) {
-                        coverById[id]?.takeIf { it.isNotBlank() }?.let { cover ->
-                            rows[i] = JSONObject(row.toString()).put("cover", cover)
-                        }
-                    }
-                }
-            }
-        }
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -489,15 +474,43 @@ fun FavoriteScreen(onOpen: (String) -> Unit, onLogin: () -> Unit = {}) {
                 syncing = false
                 return@LaunchedEffect
             }
-            withContext(Dispatchers.IO) { runCatching { Api.refreshPairState() } }
+            // 账号凭证保鲜交给 MainActivity.onResume 后台做，进收藏页不再先串行等一次配对网关请求
             val fresh = runInterruptible(Dispatchers.IO) {
-                runCatching { Api.cloudShelf() }.getOrNull()
+                runCatching {
+                    Api.cloudShelf { batchCards ->
+                        if (requestGeneration.get() != generation) return@cloudShelf
+                        val existing = cards.map { it.seriesId }.toSet()
+                        val toAdd = batchCards.filter { it.seriesId !in existing }
+                        if (toAdd.isNotEmpty()) {
+                            cards.addAll(toAdd)
+                            warmCovers(toAdd)
+                        }
+                        loading = false
+                    }
+                }.getOrNull()
             }
             if (requestGeneration.get() != generation) return@LaunchedEffect
             if (fresh == null) {
-                cloudFailed = true
+                if (cards.isEmpty()) cloudFailed = true
             } else {
-                cards.addAll(fresh)
+                // 最终按服务器返回的收藏时间顺序完整对齐（增量阶段先出顺序稍后对齐，避免整页清空闪烁）
+                val byId = fresh.associateBy { it.seriesId }
+                val existingOrder = cards.map { it.seriesId }.toList()
+                val ordered = (existingOrder.filter { it in byId } + fresh.map { it.seriesId }.filter { it !in existingOrder.toSet() })
+                    .distinct()
+                    .mapNotNull { byId[it] }
+                val sameOrder = cards.map { it.seriesId } == ordered.map { it.seriesId }
+                cards.retainAll { it.seriesId in byId.keys }
+                if (sameOrder && cards.size == ordered.size) {
+                    for (i in ordered.indices) {
+                        if (cards[i] != ordered[i]) cards[i] = ordered[i]
+                    }
+                    warmCovers(fresh)
+                    Store.replaceCards(Store.KEY_FAVORITE, fresh)
+                    return@LaunchedEffect
+                }
+                cards.clear()
+                cards.addAll(ordered)
                 warmCovers(fresh)
                 Store.replaceCards(Store.KEY_FAVORITE, fresh)
             }

@@ -145,15 +145,42 @@ object HistoryStore {
     internal fun mergeHistoryLocked(remote: List<JSONObject>): List<JSONObject> {
         // 合并规则统一在 HistoryRepository（PC/Android 共用；服务端保持同一套规则）
         val list = HistoryRepository.merge(history(), remote)
-        val arr = JSONArray()
-        list.forEach { arr.put(it) }
-        val editor = Store.prefs().edit().putString("history", arr.toString())
-        list.forEach { editor.putInt("progress_${it.optString("seriesId")}", it.optInt("episode")) }
-        editor.apply()
+        persistHistoryRows(list)
         historyStamp.value = System.currentTimeMillis()
-        invalidateHistoryCache()
         return list
     }
+
+    /**
+     * 只把合并结果持久化，但**保留内存缓存与集数索引**，不让下一次 history()/progress()
+     * 再把 1500 条大 JSON 从头解析一遍；SharedPreferences 只写变化的 progress_ 键。
+     */
+    private fun persistHistoryRows(list: List<JSONObject>) {
+        val sp = Store.prefs()
+        val arr = JSONArray()
+        list.forEach { arr.put(it) }
+        val editor = sp.edit().putString("history", arr.toString())
+        list.forEach { row ->
+            val key = "progress_${row.optString("seriesId")}"
+            val ep = row.optInt("episode")
+            if (ep > 0 && sp.getInt(key, -1) != ep) editor.putInt(key, ep)
+        }
+        editor.apply()
+        synchronized(cacheLock) {
+            cachedRows = list
+            val m = HashMap<String, Int>(list.size)
+            list.forEach { r ->
+                val id = r.optString("seriesId")
+                if (id.isNotEmpty()) m[id] = r.optInt("episode", 0)
+            }
+            cachedProgress = m
+        }
+    }
+
+    /**
+     * 纯内存合并（不读旧本地历史、不写盘、不动本地存储），供「历史页只展示本次最新拉到的数据」使用。
+     */
+    fun mergeTransient(remote: List<JSONObject>): List<JSONObject> =
+        HistoryRepository.merge(emptyList(), remote)
 
     fun histVer(): String = Store.prefs().getString("hist_ver", "") ?: ""
     fun setHistVer(v: String) { if (v.isNotEmpty()) Store.prefs().edit().putString("hist_ver", v).apply() }
