@@ -366,8 +366,9 @@ def stage_pc(version, notes, props=None, no_build=False):
 
 def upload(files, manifests):
     with timed("upload_scp"):
+        scp_flags = ["-C", "-O"] if SERVER_OS == "windows" else ["-C"]
         for path in list(files.values()) + manifests:
-            run(["scp", "-C", path, "%s:%s/" % (SERVER, SERVER_DIR)])
+            run(["scp"] + scp_flags + [path, "%s:%s/" % (SERVER, SERVER_DIR)])
     with timed("verify_sha"):
         for name, path in files.items():
             local = sha256(path)
@@ -378,7 +379,7 @@ def upload(files, manifests):
                     % (SERVER_DIR, os.path.basename(path))
                 )
                 p = subprocess.run(
-                    ["ssh", SERVER, "powershell", "-NoProfile", "-Command", ps_cmd],
+                    ["ssh", SERVER, 'powershell -NoProfile -Command "%s"' % ps_cmd.replace('"', '\\"')],
                     capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
             else:
                 p = subprocess.run(
@@ -481,7 +482,7 @@ def publish_github(assets):
         with timed("mirror_tag"):
             if SERVER_OS == "windows":
                 ps_cmd = "Set-Content -LiteralPath '%s/github-release-tag' -Value '%s' -NoNewline -Encoding utf8" % (SERVER_DIR, tag)
-                subprocess.run(["ssh", SERVER, "powershell", "-NoProfile", "-Command", ps_cmd], check=False)
+                subprocess.run(["ssh", SERVER, 'powershell -NoProfile -Command "%s"' % ps_cmd], check=False)
             else:
                 subprocess.run(["ssh", SERVER, "printf '%%s' '%s' > %s/github-release-tag" % (tag, SERVER_DIR)], check=False)
         print("GitHub Release 已同步:", tag)
@@ -499,9 +500,9 @@ def update_notice_nonlatest(platform, code):
     notice_id = "update-pc-nonlatest" if platform == "pc" else "update-android-nonlatest"
     try:
         with timed("notice"):
-            cat_cmd = "Get-Content -LiteralPath '%s/notice.json' -Raw -Encoding UTF8" % SERVER_DIR
+            cat_cmd = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-Content -LiteralPath '%s/notice.json' -Raw -Encoding UTF8" % SERVER_DIR
             p = subprocess.run(
-                ["ssh", SERVER, "powershell", "-NoProfile", "-Command", cat_cmd] if SERVER_OS == "windows"
+                (["ssh", SERVER, 'powershell -NoProfile -Command "%s"' % cat_cmd]) if SERVER_OS == "windows"
                 else ["ssh", SERVER, "cat %s/notice.json" % SERVER_DIR],
                 capture_output=True, text=True, encoding="utf-8", errors="replace")
             if p.returncode != 0 or not p.stdout.strip():
@@ -526,13 +527,14 @@ def update_notice_nonlatest(platform, code):
             ts = time.strftime("%Y%m%d-%H%M%S")
             if SERVER_OS == "windows":
                 cp_cmd = "Copy-Item -LiteralPath '%s/notice.json' -Destination '%s/notice.json.bak-%s'" % (SERVER_DIR, SERVER_DIR, ts)
-                subprocess.run(["ssh", SERVER, "powershell", "-NoProfile", "-Command", cp_cmd], check=False)
+                subprocess.run(["ssh", SERVER, 'powershell -NoProfile -Command "%s"' % cp_cmd], check=False)
             else:
                 subprocess.run(["ssh", SERVER, "cp -a %s/notice.json %s/notice.json.bak-%s" % (SERVER_DIR, SERVER_DIR, ts)], check=False)
             tmp = os.path.join(ROOT, "dist", "_notice_upload.json")
             with open(tmp, "w", encoding="utf-8", newline="") as f:
                 f.write(new_raw)
-            subprocess.run(["scp", "-C", tmp, "%s:%s/notice.json" % (SERVER, SERVER_DIR)], check=False)
+            scp_flags = ["-C", "-O"] if SERVER_OS == "windows" else ["-C"]
+            subprocess.run(["scp"] + scp_flags + [tmp, "%s:%s/notice.json" % (SERVER, SERVER_DIR)], check=False)
             try:
                 os.remove(tmp)
             except OSError:
