@@ -135,7 +135,11 @@ object MediaCrypto {
      * 传 null 密钥表示这条流没加密，此时只把索引原样留着。
      */
     fun prepare(index: ByteArray, key: ByteArray?): Prepared {
-        if (key == null) return Prepared(index.copyOf(), emptyList())
+        if (key == null) {
+            val plainHeader = index.copyOf()
+            fixPlainHevcHeaders(plainHeader)
+            return Prepared(plainHeader, emptyList())
+        }
         if (index.size < 8) throw IOException("索引不完整")
 
         val moov = boxAt(index, u32(index, 0).toInt(), index.size)
@@ -356,6 +360,9 @@ object MediaCrypto {
                         convertAv1SampleEntry(header, at)
                     } else {
                         codec.copyInto(header, at)
+                        if (name == "hvc1" || name == "hev1") {
+                            clampSampleEntryHevcLevel(header, at - 4)
+                        }
                     }
                     break
                 }
@@ -417,6 +424,38 @@ object MediaCrypto {
                 return
             }
             p += size
+        }
+    }
+
+    /**
+     * 上游部分 HEVC 片源把编码等级（level_idc）虚标到 186（L6.1）等超出硬件解码器上限的值，
+     * 而实际分辨率/帧率只有 1080p30。小米电视等 Amlogic 硬解看到 L186 会静默拒绝出帧，
+     * ExoPlayer 又不报 onPlayerError，导致永远卡在「正在准备播放… 0:00」。
+     * 这里把超过 Level 5.1（153）的等级声明就地降到 Level 4.1（123），只改元数据头、不转码。
+     */
+    private fun clampSampleEntryHevcLevel(header: ByteArray, entryStart: Int) {
+        if (entryStart < 0 || entryStart + 86 > header.size) return
+        val entrySize = u32(header, entryStart).toInt()
+        if (entrySize < 86 || entryStart + entrySize > header.size) return
+        HevcLevelFix.clampSampleEntry(header, entryStart, entryStart + entrySize)
+    }
+
+    /** 未加密流没有 sinf，直接从 stsd 里遍历 hvc1/hev1 样本描述盒做等级修正。 */
+    private fun fixPlainHevcHeaders(header: ByteArray) {
+        val moov = boxAt(header, u32(header, 0).toInt(), header.size) ?: return
+        for (trak in children(header, moov)) {
+            if (trak.type != "trak") continue
+            val stbl = descendant(header, trak, "stbl") ?: continue
+            val stsd = children(header, stbl).firstOrNull { it.type == "stsd" } ?: continue
+            var at = stsd.body + 8 // stsd 是 FullBox：version/flags(4) + entry_count(4)
+            while (at + 8 <= stsd.end) {
+                val entry = boxAt(header, at, stsd.end) ?: break
+                if (entry.end <= at) break
+                if (entry.type == "hvc1" || entry.type == "hev1") {
+                    HevcLevelFix.clampSampleEntry(header, entry.start, entry.end)
+                }
+                at = entry.end
+            }
         }
     }
 

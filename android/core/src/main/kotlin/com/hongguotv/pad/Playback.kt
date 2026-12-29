@@ -23,7 +23,10 @@ class RemoteVideo(private val info: PlayInfo) {
 
     private val http = OkHttpClient.Builder()
         .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
+        // 单次读取超时由 30s 收紧到 8s：遇到卡死的 CDN 连接时快速失败交给上层换源，
+        // 不再让「4 次重试 × 30s」卡满十几分钟屏幕一直转「片源正在准备」。
+        .readTimeout(8, TimeUnit.SECONDS)
+        .callTimeout(15, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .build()
 
@@ -107,9 +110,9 @@ class RemoteVideo(private val info: PlayInfo) {
      */
     private fun <T> retryIo(block: () -> T): T {
         var last: java.io.IOException? = null
-        // 隧道会突发 reset：多给几次机会（250/600/1200ms 退避）
-        val backoff = longArrayOf(250, 600, 1200)
-        for (attempt in 0 until 4) {
+        // 隧道会突发 reset：短退避（200/400ms），最坏约 2×超时内快速失败，交给上层自动换档。
+        val backoff = longArrayOf(200, 400)
+        for (attempt in 0 until 3) {
             try {
                 return block()
             } catch (e: java.io.IOException) {
@@ -276,8 +279,12 @@ class StreamProxy(private val remote: RemoteVideo, port: Int = 0) {
 
     private val server = ServerSocket(port, 50, InetAddress.getByName("127.0.0.1"))
 
-    // 8 条线程：视频轨/音频轨/探测请求会并发到达
-    private val pool = Executors.newFixedThreadPool(8) { r ->
+    // 弹性线程池（60s 空闲自动回收）：旧版固定 8 线程在长连接挂起/预取并发多路时会耗尽线程池，
+    // 导致播放器新的 127.0.0.1 请求排队超时（实测连播几十集后 2002 SocketTimeout）。
+    private val pool = java.util.concurrent.ThreadPoolExecutor(
+        4, 32, 60L, TimeUnit.SECONDS,
+        java.util.concurrent.SynchronousQueue(),
+    ) { r ->
         Thread(r, "pad-stream").apply { isDaemon = true }
     }
 
@@ -302,12 +309,23 @@ class StreamProxy(private val remote: RemoteVideo, port: Int = 0) {
         runCatching {
             socket.use { client ->
                 client.tcpNoDelay = true
+                // 单个连接最多保活空闲 8 秒，不响应就断开释放线程；响应头超时也有限制。
+                client.soTimeout = 10_000
+                var servedRequests = 0
                 val input = BufferedInputStream(client.getInputStream())
                 val output = client.getOutputStream()
                 var keepAlive = true
                 while (keepAlive) {
-                    val requestLine = readLine(input) ?: break
+                    // 新请求行等待空闲上限放宽到 15s（播放器暂停时可能长时间不发新请求，超时就断开让它重连）
+                    client.soTimeout = if (servedRequests == 0) 25_000 else 15_000
+                    val requestLine = try {
+                        readLine(input)
+                    } catch (_: java.net.SocketTimeoutException) {
+                        null
+                    } ?: break
                     if (requestLine.isBlank()) continue
+                    servedRequests++
+                    client.soTimeout = 20_000
                     var range: String? = null
                     while (true) {
                         val line = readLine(input) ?: return@use
@@ -352,6 +370,8 @@ class StreamProxy(private val remote: RemoteVideo, port: Int = 0) {
                         output.flush()
                         at += data.size
                     }
+                    // 同连接最多服务 4 个大段请求后主动关闭，让播放器用新连接续传，杜绝长尾连接耗尽线程池。
+                    if (servedRequests >= 4) keepAlive = false
                 }
             }
         }.onFailure {

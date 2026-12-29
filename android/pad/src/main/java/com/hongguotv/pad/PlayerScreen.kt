@@ -180,6 +180,22 @@ fun PlayerScreen(
     // 清晰度：0 = 自动（取 Store.maxHeight 上限以内的最高档）
     var defWant by remember { mutableStateOf(0) }
     val ps = remember { PlaybackSession() }
+    /** 当前集在本次播放中踩过雷的分辨率档（自动重试时跳过它换下一档，不再死撞同一档）。 */
+    val failedHeights = remember { mutableSetOf<Int>() }
+    /** 当前集踩过雷的编码关键字（如 hevc/h265/hvc1，解码器报超纲时把同编码都先避开）。 */
+    val failedCodecs = remember { mutableSetOf<String>() }
+    /** 当前集已自动自愈次数；跨集清零，避免一部剧里前面某集踩雷影响后面几百集。 */
+    var autoHealCount by remember { mutableStateOf(0) }
+    /** 首帧是否已在当前集画出（用于 0 秒首播死锁检测）。 */
+    var firstFrameDrawn by remember { mutableStateOf(false) }
+    /** 本集开始起播的时刻（用于首播看门狗计时）。 */
+    var playStartAt by remember { mutableStateOf(System.currentTimeMillis()) }
+    var lastAttemptKey by remember { mutableStateOf("") }
+    var lastFailRaw by remember { mutableStateOf("") }
+    /** 本次出错/卡顿发生时的播放位置：重试换流后从原位置继续播，不退回 0 秒。 */
+    var pendingResumeMs by remember { mutableStateOf(-1L) }
+    /** 是否处于「已下发新流、尚未画出首帧」窗口（首播看门狗只在窗口内计时，取流阶段不计时）。 */
+    var awaitingFirstFrame by remember { mutableStateOf(false) }
     /** 失败页重试已受理：退避期间禁用按钮，防连按把 attempt 越加越大。 */
     var retryQueued by remember { mutableStateOf(false) }
     /** 快进/快退短暂提示（不抢焦点）。 */
@@ -471,6 +487,9 @@ fun PlayerScreen(
                 ps.tiers = ready.tiers
                 ps.curDef = ready.def
                 ps.duration = ready.remote.total
+                firstFrameDrawn = false
+                awaitingFirstFrame = true
+                playStartAt = System.currentTimeMillis()
                 // 先记上"这集是队列接手的"，再去改 index —— 否则 index 一变，
                 // 下面那个「开始播放某一集」的 LaunchedEffect 会重新取一次流，
                 // 正好把无缝打断（变成原来那种定格）。
@@ -508,10 +527,29 @@ fun PlayerScreen(
                 )
                 LogUploader.requestUpload(context)
                 // 证书错误/直链 404/旧地址：旧档位缓存可能还是自签证书域名或过期直链。
-                // 清掉档位缓存、清空 ExoPlayer 队列（防止它自己连跳几集），重取一次。
-                if (PlaybackErrorPolicy.isRecoverable(msg) && watchdog.consumeRetry()) {
-                    PlaybackApi.clearTierCache()
-                    runCatching { player.clearMediaItems() }
+                // 解码器超纲（如 HEVC L186）/网络流超时：拉黑当前档位换编码/降档自动恢复，绝不让画面卡在 0:00。
+                val isCodecErr = PlaybackFallback.isCodecCapabilityError(msg, error.errorCode)
+                val isNetErr = PlaybackFallback.isNetworkStreamError(msg, error.errorCode) ||
+                    PlaybackErrorPolicy.isRecoverable(msg)
+                val canHeal = (isCodecErr || isNetErr) && autoHealCount < PlaybackFallback.MAX_AUTO_HEAL
+                if (canHeal) {
+                    autoHealCount += 1
+                    // 记下出错时的真实播放位置（重拉流后接着看，不要退回 0 秒重播）
+                    if (errPos > 0L) pendingResumeMs = errPos
+                    lastFailRaw = msg.ifEmpty { "code=${error.errorCode}" }
+                    // 网络超时/断流重取同档即可（容器头已做 HEVC 等级修正）；解码器超纲才拉黑当前档位/编码。
+                    if (isCodecErr) {
+                        val curH = if (ps.curDef > 0) ps.curDef else defWant
+                        if (curH > 0) failedHeights.add(curH)
+                        failedCodecs.add("hevc")
+                    } else {
+                        PlaybackApi.clearTierCache()
+                    }
+                    runCatching { player.stop(); player.clearMediaItems() }
+                    firstFrameDrawn = false
+                    awaitingFirstFrame = false
+                    playStartAt = System.currentTimeMillis()
+                    Log.e("Playback", "auto heal #$autoHealCount ep=$curIndex resume=$pendingResumeMs codecErr=$isCodecErr")
                     setEpisodeIndex(curIndex)
                     ps.preparing = true
                     ps.failed = null
@@ -523,6 +561,8 @@ fun PlayerScreen(
             }
 
             override fun onRenderedFirstFrame() {
+                firstFrameDrawn = true
+                awaitingFirstFrame = false
                 // 新一集真正出画了：撤掉换集时顶着的定格帧
                 if (heldVisible) {
                     Log.i("nextup", "held frame release after ${System.currentTimeMillis() - heldAt}ms")
@@ -674,10 +714,21 @@ fun PlayerScreen(
 
     // 换了清晰度就不是"队列已接手"那一集了，得重新取流
     LaunchedEffect(defWant) { seamlessHandled = -1 }
+    // 换集时重置重试计数（独立协程改 key，避免在起播协程内部改自身 key 触发自我取消重启）
+    LaunchedEffect(index, seriesId) {
+        if (ps.attempt != 0) ps.attempt = 0
+    }
 
     LaunchedEffect(index, ps.attempt, episodes.size, defWant, detailLoaded) {
-        // 队列刚自动把这一集接上、已经在播了 —— 不能再去取一次流，否则无缝就被打断
-        if (SEAMLESS_PLAYLIST && seamlessHandled == index) return@LaunchedEffect
+        // 队列刚自动把这一集接上且正常在播 —— 不要重复取流打断无缝；
+        // 但只要触发了重试（ps.attempt>0）或已在准备态出错，必须清除无缝标记继续走换流重试，
+        // 否则「无缝集报网络超时 → 自动重试被这里直接 return」会导致永久卡在原地（2026-12-29 第61集实测）。
+        if (SEAMLESS_PLAYLIST && seamlessHandled == index && ps.attempt == 0 && !ps.preparing) {
+            return@LaunchedEffect
+        }
+        if (ps.attempt > 0 && seamlessHandled == index) {
+            seamlessHandled = -1
+        }
         if (detailError != null) {
             ps.preparing = false
             ps.showSpinner = false
@@ -697,18 +748,26 @@ fun PlayerScreen(
             return@LaunchedEffect
         }
         val ep = episodes.getOrNull(index - 1) ?: return@LaunchedEffect
-        // 正片重试退避：2s / 5s / 10s；服务器说「稍后重试/繁忙/限流」时至少 10s，别猛重试
+        // 记录上次执行时的集号与清晰度目标：只有真正换集/切清晰度时才清黑名单与自愈计数
+        val keyNow = "$index|$seriesId"
+        if (lastAttemptKey != keyNow) {
+            lastAttemptKey = keyNow
+            failedHeights.clear()
+            failedCodecs.clear()
+            autoHealCount = 0
+            pendingResumeMs = -1L
+        }
+        // 重试不再每次重选旧预取/坏档：重置首播首帧标记
+        firstFrameDrawn = false
+        awaitingFirstFrame = false
+        playStartAt = System.currentTimeMillis()
+        // 自动换档自愈时退避极短（0.3s），只有明确服务器限流/繁忙才长退避
         if (ps.attempt > 0) {
-            val base = when (ps.attempt) {
-                1 -> 1_000L
-                2 -> 3_000L
-                else -> 8_000L
-            }
-            val prev = ps.failed ?: ""
+            val prev = lastFailRaw
             val wait = if (prev.contains("稍后") || prev.contains("繁忙") || prev.contains("限流")) {
-                maxOf(base, 10_000L)
+                10_000L
             } else {
-                base
+                300L
             }
             Log.i("Playback", "retry backoff ${wait}ms attempt=${ps.attempt}")
             delay(wait)
@@ -723,6 +782,8 @@ fun PlayerScreen(
             ?.takeIf { it.index == index && it.vid == ep.vid && it.defWant == defWant }
             ?: prefetchReady2
                 ?.takeIf { it.index == index && it.vid == ep.vid && it.defWant == defWant }
+        // 自动换档重试时，预取的那一路就是刚失败的来源，必须丢掉走全新取流+换档
+        if (ps.attempt > 0 && failedHeights.isNotEmpty()) hit = null
         if (hit == null && ps.attempt == 0) {
             // 预取正在路上：等它，别重新取一遍流。等的时候不画转圈，
             // 画面停在上一集最后一帧，比中间闪个圈干净得多。
@@ -752,6 +813,9 @@ fun PlayerScreen(
                 player.setMediaItem(MediaItem.fromUri(hit.proxy.url))
                 uriToEp[hit.proxy.url] = index
                 player.setPlaybackSpeed(speed)
+                firstFrameDrawn = false
+                awaitingFirstFrame = true
+                playStartAt = System.currentTimeMillis()
                 player.prepare()
                 // 从历史/继续看进来时优先用历史行里的秒数（可能是另一台设备刚报的）；
                 // 同一进程内切集才用本机这一集的续播点。
@@ -789,6 +853,14 @@ fun PlayerScreen(
             // 预取的那一路万一已经坏了，退回正常流程重新取一遍，不要停在这
         }
 
+        // 同集重试时把预取好的坏流也一并丢弃（预取流里的代理可能已被超时污染）
+        if (ps.attempt > 0) {
+            prefetchReady?.let { dropReady(it) }
+            prefetchReady = null
+            prefetchReady2?.let { dropReady(it) }
+            prefetchReady2 = null
+        }
+
         // 没命中（用户从选集直接跳、或刚进播放页）：作废的预取先关掉，别在后台抢带宽
         Log.i("nextup", "miss index=$index have=${prefetchReady?.index}")
         prefetchReady?.let { dropReady(it) }
@@ -801,6 +873,7 @@ fun PlayerScreen(
         // 同一切清晰度要保住播放进度；换集/连播一律从头
         // 刷剧是「预览连播」：每一部都从第一秒开始，不接上次进度
         val keepAt = when {
+            pendingResumeMs > 0L -> pendingResumeMs
             feed -> 0L
             // 同一集换清晰度：保留当前播放位置
             index == ps.preparedIndex -> runCatching { player.currentPosition }.getOrDefault(0L)
@@ -861,10 +934,16 @@ fun PlayerScreen(
                 }
             }
             ps.tiers = ts
-            // 恒取最高档（用户不可选）：Api.tiers 已按 height 降序，playable 的第一个即最高可用档
-            val picked = ts.filter { it.playable }.firstOrNull()
-            // 表拿不到（或全是不支持的编码）才退回「让服务器挑一档」
-            val info = pre?.info ?: picked?.toPlayInfo()
+            // 平时取最高清档；踩雷后（autoHealCount>0 或黑名单非空）自动切到 H.264 兼容档或下一档清晰度
+            val picked = PlaybackFallback.pickTier(
+                ts,
+                defWant = defWant,
+                avoidCodecs = failedCodecs.toSet(),
+                avoidHeights = failedHeights.toSet(),
+                preferFallbackCodec = autoHealCount > 0 || failedHeights.isNotEmpty(),
+            )
+            val info = (if (ps.attempt == 0 || failedHeights.isNotEmpty()) null else pre?.info)
+                ?: picked?.toPlayInfo()
                 ?: withContext(Dispatchers.IO) { PlaybackApi.play(ep.vid, 1004, defWant) }
             ps.curDef = info.height
             // 注意：不要再按「历史标记」直接跳过这一集。
@@ -874,7 +953,13 @@ fun PlayerScreen(
             val rv = pre?.remote ?: RemoteVideo(info)
             var px: StreamProxy? = null
             try {
-                if (pre == null) withContext(Dispatchers.IO) { rv.prepare() }
+                if (pre == null) withContext(Dispatchers.IO) {
+                    // 拉头硬超时上限 20s：防止内部 OkHttp 阻塞拖死起播协程；超时后取消底层连接并立即报错换档。
+                    withTimeoutOrNull(20_000L) { rv.prepare() } ?: run {
+                        rv.close()
+                        throw java.io.IOException("起播拉流超时（20s）")
+                    }
+                }
                 px = StreamProxy(rv)
                 px.start()
                 created = rv to px
@@ -900,11 +985,23 @@ fun PlayerScreen(
             player.setMediaItem(MediaItem.fromUri(proxy.url))
             uriToEp[proxy.url] = index
             player.setPlaybackSpeed(speed)
+            firstFrameDrawn = false
+            awaitingFirstFrame = true
+            playStartAt = System.currentTimeMillis()
             player.prepare()
             // 只剩最后 5 秒的「上次位置」没意义，直接从头
             // 仅"时长已知(total>0) 且 未到片尾"才续播；total<=0 一律从头（避免时长未知时误续到片尾瞬跳）
-            if (keepAt > 2_000 && rv.total > 0 && keepAt < rv.total - 5_000) player.seekTo(keepAt)
+            val shouldSeek = when {
+                keepAt <= 0L -> false
+                pendingResumeMs > 0L -> rv.total <= 0L || keepAt < rv.total - 500L
+                else -> keepAt > 2_000L && rv.total > 0L && keepAt < rv.total - 5_000L
+            }
+            if (shouldSeek) player.seekTo(keepAt)
             player.play()
+            if (keepAt > 0L) {
+                Log.i("nextup", "resume after retry index=$index keepAt=$keepAt total=${rv.total}")
+                pendingResumeMs = -1L
+            }
 
             // 新的已经跑起来了，这时才关旧的
             val prev = live
@@ -940,6 +1037,23 @@ fun PlayerScreen(
                 else -> "暂时无法播放这一集（无可用片源），可重试或换一集"
             }
             Log.e("Playback", "play fail raw=$raw")
+            lastFailRaw = raw
+            // 拉流失败（超时/断连）先清档位缓存重取新地址，不退清进度、不轻易拉黑清晰度；
+            // 若连续多次失败再考虑降档（交给卡顿/首帧看门狗）。
+            PlaybackApi.clearTierCache()
+            if (ps.attempt < PlaybackFallback.MAX_AUTO_HEAL &&
+                (raw.contains("timeout", true) || raw.contains("超时") || raw.contains("网络") ||
+                    raw.contains("连接") || raw.contains("HTTP 5") || raw.contains("HTTP 4") ||
+                    raw.contains("socket", true) || raw.contains("closed", true) || raw.contains("EOF", true))
+            ) {
+                autoHealCount += 1
+                val posNow = runCatching { player.currentPosition }.getOrDefault(0L)
+                if (posNow > 0L) pendingResumeMs = posNow
+                ps.preparing = true
+                ps.failed = null
+                ps.attempt += 1
+                return@LaunchedEffect
+            }
             LogUploader.requestUpload(context)
             // 刷剧取流失败不停在错误弹窗里连跳，给失败提示 + 重试（遥控器「确定」= 重试，见 tvKeys）
             ps.failed = friendly
@@ -1074,18 +1188,68 @@ fun PlayerScreen(
                 if (player.duration > 0) ps.duration = player.duration
                 playing = player.isPlaying
                 if (playing) playedThisEpisode += 400L
+                val nowMs = System.currentTimeMillis()
+                // 进度一旦走过 0.5 秒，说明画面已经在播，立即退出「首播首帧监控」，后续卡顿交给 StallWatchdog。
+                // 不能只靠 onRenderedFirstFrame 回调：无缝队列接手复用解码器时可能不再回调首帧，但进度照常推进。
+                if (awaitingFirstFrame && position >= 500L) {
+                    awaitingFirstFrame = false
+                    firstFrameDrawn = true
+                }
+                val readyStuck = player.playbackState == Player.STATE_READY &&
+                    nowMs - playStartAt > PlaybackFallback.FIRST_FRAME_TIMEOUT_MS
+                val bufferStuck = nowMs - playStartAt > PlaybackFallback.BUFFER_STUCK_TIMEOUT_MS
+                if (awaitingFirstFrame && !firstFrameDrawn && position < 500L && ps.failed == null &&
+                    player.isPlaying && (readyStuck || bufferStuck)
+                ) {
+                    val waited = nowMs - playStartAt
+                    if (waited > PlaybackFallback.FIRST_FRAME_TIMEOUT_MS) {
+                        val curH = if (ps.curDef > 0) ps.curDef else defWant
+                        if (autoHealCount < PlaybackFallback.MAX_AUTO_HEAL) {
+                            autoHealCount += 1
+                            val curPos = runCatching { player.currentPosition }.getOrDefault(0L)
+                            if (curPos > 0L) pendingResumeMs = curPos
+                            // 1~2 次：解码器静默卡死（如 HEVC 超纲），先同档重拉一次干净流；
+                            // 同档还不行才拉黑当前高度与编码换其它档位。
+                            if (autoHealCount >= 2) {
+                                if (curH > 0) failedHeights.add(curH)
+                                failedCodecs.add("hevc")
+                            }
+                            lastFailRaw = "first frame timeout (codec silent stall)"
+                            playStartAt = nowMs
+                            Log.e("Playback", "first-frame watchdog heal #$autoHealCount ep=$index curH=$curH state=${player.playbackState} resume=$pendingResumeMs")
+                            live?.let { (r, p) ->
+                                live = null
+                                runCatching { p.stop() }
+                                runCatching { r.close() }
+                            }
+                            queued.values.forEach { dropReady(it) }
+                            queued.clear()
+                            runCatching { player.stop(); player.clearMediaItems() }
+                            awaitingFirstFrame = false
+                            firstFrameDrawn = false
+                            ps.preparing = true
+                            ps.failed = null
+                            ps.attempt += 1
+                        } else {
+                            awaitingFirstFrame = false
+                            firstFrameDrawn = true // 停止重复触发
+                            ps.preparing = false
+                            ps.failed = "这一集片源一直连不上，点「重试」再试"
+                        }
+                    }
+                }
                 // 卡顿看门狗：进度 8 秒没动（且不在准备/切集/暂停）就重新取流。
                 // 只重试 2 次，避免坏片源无限重建代理；仍失败就把错误交给 UI。
-                val watchdogNow = System.currentTimeMillis()
                 when (watchdog.onTick(
                     position = position,
-                    now = watchdogNow,
+                    now = nowMs,
                     active = player.isPlaying || player.playbackState == Player.STATE_BUFFERING,
                     preparing = ps.preparing,
                     switching = ps.switching,
                 )) {
                     StallWatchdog.Decision.RETRY -> {
                         val curVid = episodes.getOrNull(index - 1)?.vid.orEmpty()
+                        if (position > 0L) pendingResumeMs = position
                         Log.e(
                             "Playback",
                             "stalled series=$seriesId ep=$index vid=$curVid pos=$position " +
@@ -1127,7 +1291,6 @@ fun PlayerScreen(
                 // 定格帧什么时候盖、什么时候撤，都以播放器状态为准（不依赖回调顺序）：
                 //   盖 = 抓到了帧 + 现在没在播（换集间隙 / 播完）+ 帧不超过 6 秒
                 //   撤 = 又开始播了（新一集出画）或盖满 3 秒（起播失败别一直糊着）
-                val nowMs = System.currentTimeMillis()
                 if (heldFrame != null && !heldVisible && !player.isPlaying && nowMs - heldAt < 6_000) {
                     heldVisible = true
                     heldShownAt = nowMs
@@ -1344,6 +1507,13 @@ fun PlayerScreen(
             detailRetry++
             return
         }
+        // 用户手动点「重试」：重置自动配额，给用户全新一轮完整恢复机会
+        autoHealCount = 0
+        failedHeights.clear()
+        failedCodecs.clear()
+        pendingResumeMs = runCatching { player.currentPosition }.getOrDefault(0L)
+        lastFailRaw = "manual retry"
+        playStartAt = System.currentTimeMillis()
         ps.attempt += 1
     }
 

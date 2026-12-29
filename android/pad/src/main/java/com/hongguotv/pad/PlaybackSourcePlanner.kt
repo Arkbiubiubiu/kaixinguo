@@ -47,8 +47,8 @@ internal fun buildReady(
         }
     }
     if (!alive()) return null
-    // 恒取最高档（用户不可选）；Api.tiers 已按 height 降序，playable 第一个即最高可用档
-    val picked = ts.filter { it.playable }.firstOrNull()
+    // 平时优先保最高清档（playable 第一个），如果它已在黑名单中则自动跳过
+    val picked = PlaybackFallback.pickTier(ts, defWant, preferFallbackCodec = false)
     val info = picked?.toPlayInfo() ?: PlaybackApi.play(ep.vid, 1004, defWant)
     val rv = RemoteVideo(info)
     try {

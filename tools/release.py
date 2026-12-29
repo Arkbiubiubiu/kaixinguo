@@ -62,7 +62,10 @@ JDK = os.environ.get("JAVA_HOME") or "D:/Tools/jdk-21.0.12.1+1"
 GRADLE_ANDROID = os.environ.get("KXG_GRADLE_ANDROID") or "D:/AndroidDev/gradle-8.14.3/bin/gradle.bat"
 GRADLE_PC = os.environ.get("KXG_GRADLE_PC") or "D:/AndroidDev/gradle-8.7/bin/gradle.bat"
 SERVER = os.environ.get("KXG_RELEASE_SERVER") or "root@192.168.1.54"
-SERVER_DIR = "/srv/hgtv-update"
+SERVER_OS = (os.environ.get("KXG_SERVER_OS") or "linux").lower()
+SERVER_DIR = os.environ.get("KXG_SERVER_DIR") or (
+    "C:/srv/hgtv-update" if SERVER_OS == "windows" else "/srv/hgtv-update"
+)
 DESKTOP_APK = os.path.join(os.path.expanduser("~"), "Desktop", "开心果apk")
 DEFAULT_ENV = os.environ.get("KXG_RELEASE_ENV") or "D:/kaixinguo-pc/backup/private/release.env"
 PAIR_BASE_DEFAULT = os.environ.get("KXG_PAIR_BASE") or "https://dl.fabao.xin:44468"
@@ -368,9 +371,19 @@ def upload(files, manifests):
     with timed("verify_sha"):
         for name, path in files.items():
             local = sha256(path)
-            p = subprocess.run(
-                ["ssh", SERVER, "sha256sum %s/%s" % (SERVER_DIR, os.path.basename(path))],
-                capture_output=True, text=True, encoding="utf-8", errors="replace")
+            if SERVER_OS == "windows":
+                # Windows OpenSSH 默认 shell 是 PowerShell，用 Get-FileHash 计算大写十六进制再转小写比对
+                ps_cmd = (
+                    "(Get-FileHash -Algorithm SHA256 -LiteralPath '%s/%s').Hash.ToLowerInvariant()"
+                    % (SERVER_DIR, os.path.basename(path))
+                )
+                p = subprocess.run(
+                    ["ssh", SERVER, "powershell", "-NoProfile", "-Command", ps_cmd],
+                    capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
+            else:
+                p = subprocess.run(
+                    ["ssh", SERVER, "sha256sum %s/%s" % (SERVER_DIR, os.path.basename(path))],
+                    capture_output=True, text=True, encoding="utf-8", errors="replace")
             if p.returncode != 0 or local not in p.stdout:
                 die("远端校验失败: " + name)
     print("上传并校验通过: %d 个文件" % (len(files) + len(manifests)))
@@ -380,6 +393,9 @@ def prune_remote(keep=2):
     """发版后立即在服务器上只保留每个产品最新 N 版安装包，更旧的归档到数据盘。
     服务器上由 ark-prune-pkgs.sh 执行；失败只告警，不影响本次发版结果。"""
     try:
+        if SERVER_OS == "windows":
+            print("远端旧包清理：Windows 服务器跳过（由系统定时清理任务处理）")
+            return
         p = subprocess.run(
             ["ssh", SERVER, "/usr/local/bin/ark-prune-pkgs.sh %d" % keep],
             capture_output=True, text=True, encoding="utf-8", errors="replace")
@@ -463,7 +479,11 @@ def publish_github(assets):
             else:
                 subprocess.run(["gh", "release", "upload", tag, "--repo", repo, "--clobber"] + assets, check=False)
         with timed("mirror_tag"):
-            subprocess.run(["ssh", SERVER, "printf '%%s' '%s' > %s/github-release-tag" % (tag, SERVER_DIR)], check=False)
+            if SERVER_OS == "windows":
+                ps_cmd = "Set-Content -LiteralPath '%s/github-release-tag' -Value '%s' -NoNewline -Encoding utf8" % (SERVER_DIR, tag)
+                subprocess.run(["ssh", SERVER, "powershell", "-NoProfile", "-Command", ps_cmd], check=False)
+            else:
+                subprocess.run(["ssh", SERVER, "printf '%%s' '%s' > %s/github-release-tag" % (tag, SERVER_DIR)], check=False)
         print("GitHub Release 已同步:", tag)
     except Exception as exc:
         print("WARN: GitHub 发布异常（不影响本次）：", exc)
@@ -479,8 +499,11 @@ def update_notice_nonlatest(platform, code):
     notice_id = "update-pc-nonlatest" if platform == "pc" else "update-android-nonlatest"
     try:
         with timed("notice"):
-            p = subprocess.run(["ssh", SERVER, "cat %s/notice.json" % SERVER_DIR],
-                               capture_output=True, text=True, encoding="utf-8", errors="replace")
+            cat_cmd = "Get-Content -LiteralPath '%s/notice.json' -Raw -Encoding UTF8" % SERVER_DIR
+            p = subprocess.run(
+                ["ssh", SERVER, "powershell", "-NoProfile", "-Command", cat_cmd] if SERVER_OS == "windows"
+                else ["ssh", SERVER, "cat %s/notice.json" % SERVER_DIR],
+                capture_output=True, text=True, encoding="utf-8", errors="replace")
             if p.returncode != 0 or not p.stdout.strip():
                 print("WARN: 读 notice.json 失败，跳过阈值维护（不影响发版）")
                 return
@@ -501,7 +524,11 @@ def update_notice_nonlatest(platform, code):
                 return
             new_raw = head + seg[:mm.start()] + mm.group(1) + str(newv) + seg[mm.end():]
             ts = time.strftime("%Y%m%d-%H%M%S")
-            subprocess.run(["ssh", SERVER, "cp -a %s/notice.json %s/notice.json.bak-%s" % (SERVER_DIR, SERVER_DIR, ts)], check=False)
+            if SERVER_OS == "windows":
+                cp_cmd = "Copy-Item -LiteralPath '%s/notice.json' -Destination '%s/notice.json.bak-%s'" % (SERVER_DIR, SERVER_DIR, ts)
+                subprocess.run(["ssh", SERVER, "powershell", "-NoProfile", "-Command", cp_cmd], check=False)
+            else:
+                subprocess.run(["ssh", SERVER, "cp -a %s/notice.json %s/notice.json.bak-%s" % (SERVER_DIR, SERVER_DIR, ts)], check=False)
             tmp = os.path.join(ROOT, "dist", "_notice_upload.json")
             with open(tmp, "w", encoding="utf-8", newline="") as f:
                 f.write(new_raw)
