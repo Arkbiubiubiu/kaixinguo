@@ -440,7 +440,7 @@ flowchart LR
 
 13. **更新包统一走 GitHub Release 镜像**
     - 公开 Release：`Arkbiubiubiu/kaixinguo`，当前 tag `v1.2.97-2.2.213`，含 PC 1.2.97 / 安卓 & TV 2.2.213 的全部 ABI/通用包和清单。
-    - `update-mirrors.json` 由 `mirror_watchdog.sh` 每 5 分钟写：固定 tag 的 `axisnow.gh-proxy.org/.../releases/download/<tag>` → `gh-proxy.org` → `https://dl.fabao.xin:44468`（真证书兜底）；已删除樱花四条与 cpolar。tag 读 `/srv/hgtv-update/github-release-tag`。**不要用 `latest/download`：axisnow/CDN 会缓存旧内容**。
+    - `update-mirrors.json` 由 `mirror_watchdog` 每 5 分钟写（Windows 线上为 `mirror_watchdog_win.py`）：`dl.fabao.xin:44468/49830` → `gh-proxy` 四线固定 tag → `https://hgtv.fabao.xin`（CF 真证书，清单兜底）；tag 读 `/srv/hgtv-update/github-release-tag`，必须按 `utf-8-sig` 读并去 BOM（Windows `Set-Content -Encoding utf8` 会写 BOM，曾让 gh-proxy 地址全带隐藏字符）。**不要用 `latest/download`：axisnow/CDN 会缓存旧内容**。
     - PC `PcUpdater`、安卓/TV `Updater` 都按 ABI/文件大小走 3 段 Range；实测 GitHub axisnow 最快（峰值可达 ~10MB/s），dl.fabao 约 1.3MB/s 稳定兜底。官网 `/get/<file>` 302 到同一固定 tag 镜像，不由服务器中转。客户端已移除对 frp-bar/fabao.xin 的“信任所有证书”，全部走标准证书校验。
     - 以后发版必须同时上传 GitHub Release 资产，并更新 `/srv/hgtv-update/github-release-tag`；不要依赖 latest。
 
@@ -773,10 +773,10 @@ flowchart LR
 | L6 | `R-EXTRACT` | VVC 抽 Annex-B | extract_vvc.py：解密 MP4 抽 video.266+audio.aac+meta(fps)；仅 VVC 需要；H.264/HEVC/AV1 直接喂 MP4。 |
 | L6 | `I-CF` | Cloudflare 隧道 | cloudflared(cf-start.sh)+config.yml ingress：hgtv/kxg.fabao.xin→8080、tc.fabao.xin→8081；cf-watchdog 守护。 |
 | L6 | `I-FRP` | 樱花 frpc 隧道 | frpc@<instance>：只暴露 dl.fabao.xin:44468(真证书)，承接小请求/更新包/转码交付；frp-bar 自签已关、cpolar 已删。 |
-| L6 | `I-MIRROR` | 更新镜像发现 | mirror_watchdog 每~5min 写 update-mirrors.json(axisnow→gh-proxy→dl)，读 github-release-tag 固定 tag；只发现镜像、不改 manifest 的 path/sha/abis。 |
+| L6 | `I-MIRROR` | 更新镜像发现 | mirror_watchdog 每~5min 写 update-mirrors.json(dl→gh-proxy→hgtv)，读 github-release-tag 固定 tag（utf-8-sig 去 BOM）；只发现镜像、不改 manifest 的 path/sha/abis。 |
 | L6 | `R-TRANSROUTE` | 转码交付双隧道健康路由 | transcode-route.py 每 2 分钟实测 dl(樱花) 与 tc(CF) 两条隧道吞吐(各 Range 2MB)，写 /srv/hgtv-update/transcode-route.json；迟滞防抖：默认 dl，当前 base 失败或 challenger>1.8x 才切，单次抖动不切、都坏回退 dl。oroplay/do_transcode/do_live 拼转码 url 时读 json.base(读不到回退 dl)。零客户端改动(两条都到同一 8081 origin)。 |
 | L7 | `I-SECRETS` | 密钥/私参/Token | 不入库不进日志：CF DNS token、8081 自签私钥、看板 admin token(600,query)、服务器 X-Token(playinfo TOKEN+TOKEN_OLD 轮换)、客户端构建 -P 私参。 |
-| L7 | `I-TLS` | 证书管理 | dual_server 按 SNI 选证书：dl/kxg.fabao.xin 用 Let's Encrypt，其余用自签 kxg-selfsigned；公网 CF 边缘另配。 |
+| L7 | `I-TLS` | 证书管理 | dual_server 按 SNI 选证书：dl/kxg.fabao.xin 用 Let's Encrypt（Windows 线上 certbot DNS-01，Timer-certbot-renew 每日续期并重启 dual_server），其余用自签 kxg-selfsigned；公网 CF 边缘另配。 |
 | L7 | `I-MONITOR` | 监控/守护 | streamwatch(timer~30min)+stream-status.log 巡检流；cf-watchdog(timer~5min) 守护 cloudflared；看板 /api/admin/stats 汇总设备/端口/请求量。 |
 | L7 | `I-CLEANUP` | 定时清理 | ark-cleanup(timer 每日04:33) 清 apt/docker/journal/tmp；转码侧 7天/200文件 + 磁盘<8GB 删最旧。 |
 | L7 | `I-BACKUP` | 备份/回滚 | 改前快照 /root/kxg-unify-backup-YYYYMMDD(源文件+二进制)；/var/lib/hgtv-sync 与 /srv/hgtv-update 可整体快照。 |

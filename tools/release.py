@@ -481,7 +481,7 @@ def publish_github(assets):
                 subprocess.run(["gh", "release", "upload", tag, "--repo", repo, "--clobber"] + assets, check=False)
         with timed("mirror_tag"):
             if SERVER_OS == "windows":
-                ps_cmd = "Set-Content -LiteralPath '%s/github-release-tag' -Value '%s' -NoNewline -Encoding utf8" % (SERVER_DIR, tag)
+                ps_cmd = "[IO.File]::WriteAllText('%s/github-release-tag', '%s', (New-Object Text.UTF8Encoding($false)))" % (SERVER_DIR, tag)
                 subprocess.run(["ssh", SERVER, 'powershell -NoProfile -Command "%s"' % ps_cmd], check=False)
             else:
                 subprocess.run(["ssh", SERVER, "printf '%%s' '%s' > %s/github-release-tag" % (tag, SERVER_DIR)], check=False)
