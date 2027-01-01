@@ -22,12 +22,12 @@ N = [
 
     # L1 PC
     dict(id="P-SHELL", layer="L1", name="PC 应用壳 / 路由", summary="窗口、侧栏、页面切换、返回栈、打赏浮层。所有 PC 页面从这里进入。**侧栏仅在页面态(route==null)显示；进入播放页(Route.Player)隐藏侧栏=独立全屏**。PC 1.2.173：根组合里的启动预检只读持久化配置，不订阅 Compose State，避免切换画面增强时根组合重跑并再次执行单实例锁检查导致退出。", files=["Main.kt: AppShell", "Main.kt: RouteHolder", "Main.kt: Route"]),
-    dict(id="P-HOME", layer="L1", name="PC 首页", summary="推荐/漫剧/真人剧三 tab、hero、卡片流、换一批、继续看；tab/列表/hero/滚动存 UiMemo，详情返回保留现场。", files=["HomeScreens.kt: HomePage"]),
-    dict(id="P-FIND", layer="L1", name="PC 找剧 / 搜索", summary="搜索、筛选与结果列表；只恢复搜索词/筛选/滚动，进入或返回按当前条件现拉。请求开始立即清旧结果并显示关键词加载态、禁用搜索按钮；核心结果先出，热度后台回填；严格区分无结果与请求失败，旧请求与旧热度不能覆盖新搜索。", files=["FindScreen.kt: FindPage", "Api.findList/searchPage"]),
-    dict(id="P-RANK", layer="L1", name="PC 排行榜", summary="榜单分类、筛选、月榜、演员榜；大类/子榜/筛选/列表/分页/滚动全部记忆，详情返回保留。PC 1.2.181：翻页去重后无新内容最多再试 2 次即停止，loadingMore 用 finally+NonCancellable 复位不再永久卡「加载中」；翻页请求强制 refresh=true 与安卓一致。", files=["RankScreen.kt: RankPage"]),
-    dict(id="P-NEW", layer="L1", name="PC 新剧 / 日历", summary="新剧列表、上线日历；视图/分类/日期/分页/滚动存 PageMemo，从详情返回保留现场。", files=["NewScreen.kt: NewPage"]),
-    dict(id="P-HISTORY", layer="L1", name="PC 历史页", summary="本地/云端历史、筛选、管理、继续播。", files=["LibraryScreens.kt: HistoryPage"]),
-    dict(id="P-LIBRARY", layer="L1", name="PC 收藏/预约/我的", summary="收藏（云端拉取、取消收藏写云端）、预约、我的（账号与匹配码）。", files=["LibraryScreens.kt: FavoritePage/ReservePage/MinePage", "FavoriteActions.kt"]),
+dict(id="P-HOME", layer="L1", name="PC 首页", summary="推荐/漫剧/真人剧原生首页由 HomeScreens.kt（HomePage）承载，经 Main.kt 原生路由与侧栏直达。", files=["src/main/kotlin/com/kaixinguo/pc/HomeScreens.kt", "src/main/kotlin/com/kaixinguo/pc/Main.kt"]),
+dict(id="P-FIND", layer="L1", name="PC 找剧 / 搜索", summary="找剧/搜索由原生 FindScreen.kt（FindPage）承载，Main.kt 顶栏搜索与侧栏直达。", files=["src/main/kotlin/com/kaixinguo/pc/FindScreen.kt", "src/main/kotlin/com/kaixinguo/pc/Main.kt"]),
+dict(id="P-RANK", layer="L1", name="PC 排行榜", summary="排行榜由原生 RankScreen.kt（RankPage）承载，Main.kt 原生路由接入。", files=["src/main/kotlin/com/kaixinguo/pc/RankScreen.kt", "src/main/kotlin/com/kaixinguo/pc/Main.kt"]),
+dict(id="P-NEW", layer="L1", name="PC 新剧 / 日历", summary="新剧列表与上线日历由原生 NewScreen.kt（NewPage/CalendarRow/parseCalendarDay）承载。", files=["src/main/kotlin/com/kaixinguo/pc/NewScreen.kt", "src/main/kotlin/com/kaixinguo/pc/Main.kt"]),
+dict(id="P-HISTORY", layer="L1", name="PC 历史页", summary="观看历史浏览与管理由原生 LibraryScreens.kt（HistoryPage/HistoryRow）承载，DetailScreen 复用 invalidateReserveAll。", files=["src/main/kotlin/com/kaixinguo/pc/LibraryScreens.kt", "src/main/kotlin/com/kaixinguo/pc/DetailScreen.kt"]),
+dict(id="P-LIBRARY", layer="L1", name="PC 收藏/预约/我的", summary="收藏/预约/我的原生浏览页在 LibraryScreens.kt（FavoritePage/ReservePage/MinePage），经 Main.kt 原生路由接入。", files=["src/main/kotlin/com/kaixinguo/pc/LibraryScreens.kt", "src/main/kotlin/com/kaixinguo/pc/Main.kt"]),
     dict(id="P-DETAIL", layer="L1", name="PC 详情页", summary="详情、选集、季、剧评、相关推荐、继续看。", files=["DetailScreen.kt"]),
     dict(id="P-PLAYER", layer="L1", name="PC 播放器", summary="起播、切集、清晰度、倍速、队列、预取、看门狗、历史、弹幕、评论。**独立全屏播放页(进入播放隐藏「刷剧」侧栏)**；顶栏=返回/剧名·集数/详情·选集；底部控制条 播放/倍速/清晰度/选集/音量/全屏；Esc 退出播放。2026-12-19（1.2.171）：清晰度菜单可实时开关 GPU 画面增强，舞台尺寸防抖后传给引擎按最终显示尺寸直出；暂停时只记状态，恢复/起播生效。2026-12-22（1.2.176）：历史/续播点自然播到片尾时允许自动切一次下一集，后续集仍从 0 秒开始并保留 3 秒防连续跳集保护。2026-12-23（1.2.177）：下一集后台预热 probe/视频首帧/音频首段，片尾通过持久共享声卡直接接管，旧集尾部排空后无静音空洞接新集；预热失败/格式变化自动回退单集流程。2026-12-25（1.2.178）：片源探测拒绝半截输出；完整拿到时长、帧率、音轨才起播，不完整自动重试一次，仍失败则明确提示重试，不再用 25fps/时长0 缺省值造成音画不同步和 00:00。", files=["Player.kt", "VideoEngine.kt", "SeamlessAudioBus.kt", "PlaybackPrefetch.kt"]),
     dict(id="P-FEED", layer="L1", name="PC 刷剧", summary="整屏连播、换剧、预览不记历史；**后 5 部第一集真实流预取（warmFeed），进页即预拉下一页**。", files=["FeedPlayerScreen.kt: FeedPlayerPage", "Player.kt: embedded"]),
@@ -36,6 +36,8 @@ N = [
 
     # L1 Android
     dict(id="A-SHELL", layer="L1", name="Android App / 导航", summary="初始化、路由栈、侧栏、返回、Pad/TV 适配。", files=["MainActivity.kt", "App.kt", "Screen.kt"]),
+    dict(id="A-TVUI", layer="L1", name="TV 界面骨架 / 组件与动效标准", summary="TV 苹果浅色风唯一版式与组件标准：960×540dp 画布（1080p@density2.0，模板px÷2=dp/sp）、颜色/字号令牌、TvTopNav/分段/按钮/海报卡/玻璃卡/榜单行/选集格契约、7 条禁止清单（禁省略号裁字/焦点不变灰/禁描边/禁卡片套框等）。可点击全 App 骨架原型（含组件&动效库页）：桌面 骨架重新制定版-20270101/骨架版-可点击体验.html；改动任何 TV 页面前先过本节点。", files=["手册/TV端/TV视觉细节手册.md", "手册/TV端/TV界面框架手册.md"]),
+    dict(id="A-TVREMOTE", layer="L1", name="TV 遥控器操作逻辑标准", summary="遥控交互唯一标准：导航层/内容区分层锁定（方向键不跨层）；导航仅确认键进内容区、内容区返回键回导航；上下寻焦=最近一行优先（垂直1/横向0.1）；找剧筛选=覆盖式下拉、打开锁焦点、X关闭回筛选按钮；状态变化焦点保持、弹窗焦点隔离、滚动=焦点整行对齐不切半行；文档含逐页面操作逻辑总表与自动验证脚本（test_remote/test_remote2/test_reach）。", files=["手册/TV端/TV遥控器操作逻辑手册.md"]),
     dict(id="A-HOME", layer="L1", name="Android 首页", summary="三 tab、80dp 紧凑焦点信息条、竖向海报速览网格（TV 7 列/Pad 5 列）；不做首页继续看。Android 2.2.298：焦点信息用本次列表卡片快照，首包写 FreshAudit 对账。Android 2.2.299/2.2.300：取消上游仅 3 部的“猜你喜欢”和“继续发现”分组标题，所有本次卡片统一进网格；TV 一屏完整显示两排 14 部，7 列放大卡片，自适应高度完整圆角，首屏最多自动补到两排（14–15 张），之后仅在用户主动下翻接近底部时才补下一批，启动不再自动连环补页。Android 2.2.307–2.2.309 首次加载提速：列表数据改本机直连上游优先（服务器中转兜底）、首页 4 路并发一次铺满两排、封面统一转上游原生 webp 小图（ImageUrl.fast）并用 Coil 200MB 磁盘缓存与预热；2.2.308 进一步把 Go 取流 .so 初始化与清缓存推迟到首屏返回后，避免开机与主线程抢 CPU。2.2.310 全板块首屏提速：局域网自动直连本机服务器（收藏/历史桶/榜单菜单/图片转码不再绕公网）、排行榜菜单与榜单并发拉且预约图标不阻塞榜单、历史首屏不等自建桶（最多宽限 2.5s）且封面走 webp、找剧/新剧/收藏/预约封面统一拦截转 webp 并预热磁盘缓存。Android 2.2.304（用户明确要求 10 分钟缓存）：从推荐进详情/播放按返回时复用内存快照（保留卡片顺序、翻页游标和滚动位置），超过 10 分钟自动重拉；从侧栏菜单进推荐、切 tab、点换一批仍现拉最新。Android 2.2.311 二次提速（测试版电视实测后发布）：离开首页立即取消未完成补两排请求、列表解析前剥离冗余 cell_selector；找剧筛选面板与维度并发+本地签名直发；收藏跳过上架已下架 ID 干等、批量并发+增量上屏；历史首屏只拉官方第1页且后台历史同步只拉最近1页、合并只写变化项且保留内存索引；Go 取流初始化与后台任务加防重并延后、播放页懒触发兜底；首页首批不足7张补骨架占位。Android 2.2.312 闪退修复：TV 找剧页非输入态改用普通可聚焦文字框（不挂 BasicTextField、不注册系统输入法会话，根除小米电视 InputMethodManager must not return null 触发系统 Log.wtf 杀进程的闪退），仅按确定打字时才挂载输入框，键盘收起（WindowInsets.ime）自动退回普通框并恢复焦点；修复点最近搜索/联想词时光标 offset 越界导致 MultiParagraph 越界崩溃（safeSetQuery 光标夹紧），同关键词重复点不再闪空；新增全局未捕获异常即时写入 app.log 并同步上传服务器（requestUploadNowSync）。Android 2.2.305：首屏最多自动补两排（14–15 张）后停止，只有用户主动按下方向键并翻近底部才补下一批，修复启动后后台连环补页卡顿。", files=["HomeFeed.kt", "UiMemo.kt", "App.kt", "FreshHomeBootstrap.kt"]),
     dict(id="A-FEED", layer="L1", name="Android 刷剧", summary="整屏连播、上下换剧；Android 2.2.297 TV 首次进入只选三个分类，播放中返回改为底部面板，打开面板暂停、退出真正回首页并清空现场/预载；首次分类按返回直接退出。Android 2.2.298：邻剧预载按设备内存自适应，窗口内任务复用/升级接管，退出清空并取消旧任务。Android 2.2.301：TV 返回菜单精简为退出刷剧/换分类/屏蔽这部剧，返回键继续播放；菜单与分类选择焦点闭环锁在面板内，方向键不再漏到侧栏“打赏”。", files=["FeedScreen.kt", "FeedPreload.kt", "App.kt"]),
     dict(id="A-DETAIL", layer="L1", name="Android 详情页", summary="详情、选集、季、剧评、相关推荐、继续看；fresh 详情先显示，账号状态/历史后台补并局部重试；简介默认两行折叠；选集每 50 集分段；Android 2.2.299 删除“快速跳集”（−10/输入框/+10/跳转）整块，上方选择分段、下方直接显示该段剧集；从播放返回恢复实际播放集与焦点。", files=["DetailScreen.kt"]),
@@ -134,7 +136,7 @@ N = [
     # -- L4 发布/工具链补 --
     dict(id="X-RELEASE", layer="L4", name="发布流水线", summary="tools/release.py 一条命令：bump→gradle 构建(tv/pad universal+2ABI、pc MSI)→verify_dex→stage→release_manifest 清单→scp+远端 sha 校验→prune_remote(留2版)→publish_github(gh release+写 github-release-tag)→copy_to_desktop。五参校验缺失即失败；私参不打印不入库。", files=["tools/release.py"]),
     dict(id="X-MANIFEST", layer="L4", name="发布清单生成", summary="tools/release_manifest.py 由 APK 目录生成 version-tv/hgpad.json：path/size/sha256 + abis(arm64-v8a/armeabi-v7a 各带 path/size/sha256)。", files=["tools/release_manifest.py"]),
-    dict(id="X-PRIVATE-ENV", layer="L4", name="私参文件 release.env", summary="本地 KEY=VALUE(D:/kaixinguo-pc/backup/private/release.env，不入库)：SIGN_URL/PLAY_BASES/PLAY_TOKEN/UPDATE_BASES/HISTORY_BASE/DEVICE_*；release.py 读取注入构建，不打印不入库。", files=["release.env（本地·不入库）"]),
+    dict(id="X-PRIVATE-ENV", layer="L4", name="私参文件 release.env", summary="本地 KEY=VALUE(D:/开心果总代码仓库/backup/private/release.env，不入库)：SIGN_URL/PLAY_BASES/PLAY_TOKEN/UPDATE_BASES/HISTORY_BASE/DEVICE_*；release.py 读取注入构建，不打印不入库。", files=["release.env（本地·不入库）"]),
     dict(id="X-SIGN-KEYSTORE", layer="L4", name="签名 keystore", summary="android/debug.keystore(store/key=android, alias=androiddebugkey)；release 也用此签名保证老设备覆盖升级不被拒；PC 走 Compose MSI。", files=["android/debug.keystore"]),
     dict(id="X-DESKTOP-OUT", layer="L4", name="桌面留包目录「开心果apk」", summary="~/Desktop/开心果apk：copy_to_desktop 只放最新 TV/Pad 两个通用包、旧 APK 自动清理。", files=["Desktop/开心果apk"]),
     # -- L5/L6 服务端补 --
@@ -189,6 +191,7 @@ EDGES = [
     ("P-DONATE","C-UI","码资源"),
 
     # Android UI
+    ("A-SHELL","A-TVUI","界面标准"), ("A-SHELL","A-TVREMOTE","遥控标准"), ("A-TVREMOTE","A-TVUI","交互约束"),
     ("A-SHELL","A-HOME","页面"), ("A-SHELL","A-FEED","页面"), ("A-SHELL","A-DETAIL","路由"),
     ("A-SHELL","A-PLAYER","路由"), ("A-SHELL","A-MISC","页面"), ("A-SHELL","A-LOGIN","路由"),
     ("A-HOME","D-CATALOG","列表/推荐"), ("A-HOME","D-DETAIL","打开详情"),

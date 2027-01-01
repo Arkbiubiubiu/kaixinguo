@@ -68,7 +68,7 @@
 ## 2. 节点目录
 
 > 表中的“上游”= 谁使用这个节点；“下游”= 这个节点依赖谁。
-> 文件路径相对仓库根 `D:\kaixinguo-pc`；服务端路径是服务器绝对路径。
+> 文件路径相对仓库根 `D:\开心果总代码仓库`；服务端路径是服务器绝对路径。
 
 ### 2.1 L0 产品入口
 
@@ -85,12 +85,12 @@
 | ID | 节点 | 关键文件 | 职责 | 上游 | 下游 |
 |---|---|---|---|---|---|
 | `P-SHELL` | 应用壳/侧栏/路由 | `Main.kt` 的 `AppShell`、`RouteHolder`、`Route` | 窗口、侧栏、页面切换、返回栈、打赏浮层；1.2.173 起启动预检不在根组合订阅画面增强 State，避免切换开关重跑单实例锁而退出 | `S-PC` | `P-HOME`…`P-LOGIN` |
-| `P-HOME` | 首页 | `HomeScreens.kt` 的 `HomePage` | 推荐/漫剧/真人剧三 tab、hero、卡片流、换一批；tab/列表/hero/滚动存 `PageMemo` | `P-SHELL` | `D-CATALOG`, `D-DETAIL`, `D-PLAY` |
-| `P-FIND` | 找剧/搜索 | `FindScreen.kt` 的 `FindPage`、`Api.findList/searchPage` | 搜索、筛选与结果；只恢复搜索词/筛选/滚动，进入或返回按当前条件现拉；请求开始立即清旧结果并显示关键词加载态、禁用按钮，核心结果先出、热度后台补，严格区分无结果与失败 | `P-SHELL` | `D-CATALOG` |
-| `P-RANK` | 排行榜 | `RankScreen.kt` 的 `RankPage` | 榜单分类、筛选、月榜、演员榜；大类/子榜/筛选/列表/分页/滚动全部记忆 | `P-SHELL` | `D-CATALOG` |
-| `P-NEW` | 新剧/日历 | `NewScreen.kt` 的 `NewPage` | 新剧列表、上线日历；视图/分类/日期/滚动存 `PageMemo`，从详情返回保留现场 | `P-SHELL` | `D-CATALOG` |
-| `P-HISTORY` | 历史页 | `LibraryScreens.kt` 的 `HistoryPage` | 本地/云端历史、筛选、管理、继续播（独立页，不再内含收藏/点赞 tab） | `P-SHELL` | `D-HISTORY`, `D-ACCOUNT` |
-| `P-LIBRARY` | 收藏/预约/我的 | `LibraryScreens.kt` 的 `FavoritePage`、`ReservePage`、`MinePage`，`FavoriteActions.kt` | 收藏（云端拉取、取消收藏写云端）、预约、我的（账号与同步码）；取消点赞/追更 | `P-SHELL` | `D-ACCOUNT` |
+| `P-HOME` | 首页 | `HomeScreens.kt` 的 `HomePage` | 推荐/漫剧/真人剧原生首页，经 Main.kt 原生路由直达 | `P-SHELL` | `D-CATALOG`, `D-DETAIL`, `D-PLAY` |
+| `P-FIND` | 找剧/搜索 | `FindScreen.kt` 的 `FindPage` | 原生找剧筛选与关键词搜索，顶栏搜索联动 | `P-SHELL` | `D-CATALOG` |
+| `P-RANK` | 排行榜 | `RankScreen.kt` 的 `RankPage` | 原生排行榜列表与筛选 | `P-SHELL` | `D-CATALOG` |
+| `P-NEW` | 新剧/日历 | `NewScreen.kt` 的 `NewPage`/`CalendarRow` | 原创新剧列表与上线日历浏览 | `P-SHELL` | `D-CATALOG` |
+| `P-HISTORY` | 历史页 | `LibraryScreens.kt` 的 `HistoryPage`/`HistoryRow` | 原生观看历史浏览与管理，详情页复用 `invalidateReserveAll` | `P-SHELL` | `D-HISTORY`, `D-ACCOUNT` |
+| `P-LIBRARY` | 收藏/预约/我的 | `LibraryScreens.kt` 的 `FavoritePage`/`ReservePage`/`MinePage` | 原生收藏、预约与我的页面，经 Main.kt 原生路由接入 | `P-SHELL` | `D-ACCOUNT` |
 | `P-DETAIL` | 详情页 | `DetailScreen.kt` | 详情、选集、季、剧评、相关推荐、继续看 | `P-HOME` 等 | `D-DETAIL`, `D-PLAY` |
 | `P-PLAYER` | PC 播放器 | `Player.kt`, `VideoEngine.kt`, `SeamlessAudioBus.kt`, `PlaybackPrefetch.kt` | 起播、切集、清晰度、画面增强开关、倍速、队列、预取、看门狗、历史、弹幕、评论；1.2.171 起把舞台物理尺寸防抖传给引擎按窗口直出；1.2.176 历史/续播点自然播到片尾允许切一次下一集；1.2.177 下一集后台预热首帧/首段音频，片尾用持久共享声卡接管，失败自动回退；1.2.178 探测只接受完整时长/帧率/画幅/音轨信息，半截结果重试或明确提示，不再误用 25fps/时长0 | `P-DETAIL`, `P-HISTORY` | `D-PLAY`, `D-HISTORY`, `D-SOCIAL`, `X-PC-ENGINE` |
 | `P-FEED` | PC 刷剧 | `FeedPlayerScreen.kt` 的 `FeedPlayerPage`，`Player.kt` 的 embedded 模式 | 整屏连播、换剧、预览不记历史 | `P-SHELL` | `D-CATALOG`, `D-PLAY` |
@@ -110,6 +110,14 @@
 | `A-MISC` | 其余页面 | `FindScreens.kt`、`RankScreens.kt`、`NewScreens.kt`、`RecordsScreens.kt`、`ReserveScreens.kt`、`AccountScreens.kt`、`SettingsScreen.kt`、`CreatorScreens.kt` | 找剧、排行、新剧、历史、独立收藏页、预约、我的、设置、演职员；追更和点赞功能、页面、角标与通知任务已删除；收藏页走 `/api/shelf-cards` 批量直出并支持管理取消收藏 | `A-SHELL` | `D-CATALOG`, `D-HISTORY`, `D-ACCOUNT`, `D-SETTINGS` |
 | `A-SOCIAL` | 评论/弹幕/打赏 | `CommentsPanel.kt`, `Danmaku.kt`, `DonateDialog.kt` | 单集评论、剧评、弹幕窗口/发送、打赏码；2.2.298 TV 评论焦点组、48dp 操作、回复展开/失败重试，发送绑定剧集/评论/代次防串台 | `A-PLAYER`, `A-MISC` | `D-SOCIAL` |
 | `A-LOGIN` | 登录/配对 | `Login.kt`, `LoginScreen.kt` 账号区 | 短信 MFA、账号 cookies、匹配码；2.2.298 TV 配对码 52dp 输入框，先聚焦确定后再调键盘、返回先收键盘，失败重试落焦 | `A-MISC` | `D-ACCOUNT`, `C-API` |
+
+#### 2.3.1 TV 界面与遥控标准（2027-01-01 新增）
+
+- `A-TVUI` — TV 界面骨架 / 组件与动效标准：TV 苹果浅色风的唯一版式/组件/动效标准。画布 960×540dp（1080p@density2.0，设计稿 px÷2=dp/sp）；颜色与字号令牌、TvTopNav（32dp）/分段/按钮/海报卡(211.5dp)/玻璃卡(仅展台·详情头·我的三处)/榜单行(50dp)/选集格(27dp) 契约；7 条禁止清单（禁省略号裁字、焦点不变灰不缩放、禁描边、禁卡片套框、禁删组件、禁 px 直当 dp、页面代码零字面色值）。权威文档 `手册/TV端/TV界面框架手册.md`；可点击全 App 骨架原型（含组件&动效库页）：桌面 `骨架重新制定版-20270101/骨架版-可点击体验.html`。改任何 TV 页面前必须过本节点。
+- `A-TVREMOTE` — TV 遥控器操作逻辑标准：导航层/内容区分层锁定（方向键不跨层）；导航仅确认键进内容区（详情默认焦点=「从第 1 集开始」），内容区返回键回导航当前项；上下寻焦=最近一行优先（垂直 1 / 横向 0.1），左右=同行重叠最近；找剧筛选=覆盖式下拉（打开锁焦点、X 关闭回筛选按钮、重置回面板首选项）；状态变化焦点保持（分段/选集/页签/开关/管理态）；弹窗焦点隔离（打赏关闭回「打赏」导航项）；滚动=焦点整行对齐顶/底，不切半行。权威文档 `手册/TV端/TV遥控器操作逻辑手册.md`（§9 逐页面操作逻辑总表）；自动验证脚本 `backup/tv-beautify-studio/skeleton_v2/test_remote.py / test_remote2.py / test_reach.py`。
+- 边：`A-SHELL` → `A-TVUI`（界面标准）、`A-SHELL` → `A-TVREMOTE`（遥控标准）、`A-TVREMOTE` → `A-TVUI`（交互约束）。**改 TV 端任何页面/交互，先读这两个节点再动手。
+
+> **手册统一入口**：所有设计/交互/工程手册统一归口 `D:\开心果总代码仓库\手册\00-手册总目录与规矩.md`（2027-01-01 起，不在本文件维护手册副本）。**
 
 ### 2.4 L2 客户端领域
 
@@ -668,18 +676,20 @@ flowchart LR
 | L0 | `S-WEB` | 官网 / 下载页 | 三端下载入口，读取版本清单并跳转下载节点。 |
 | L0 | `S-ADMIN` | 管理看板 | 设备数、版本、接入端口、请求量、VVC 使用；顶部「架构世界树」页签。 |
 | L1 | `P-SHELL` | PC 应用壳 / 路由 | 窗口、侧栏、页面切换、返回栈、打赏浮层。所有 PC 页面从这里进入。**侧栏仅在页面态(route==null)显示；进入播放页(Route.Player)隐藏侧栏=独立全屏**。PC 1.2.173：根组合里的启动预检只读持久化配置，不订阅 Compose State，避免切换画面增强时根组合重跑并再次执行单实例锁检查导致退出。 |
-| L1 | `P-HOME` | PC 首页 | 推荐/漫剧/真人剧三 tab、hero、卡片流、换一批、继续看；tab/列表/hero/滚动存 UiMemo，详情返回保留现场。 |
-| L1 | `P-FIND` | PC 找剧 / 搜索 | 搜索、筛选与结果列表；只恢复搜索词/筛选/滚动，进入或返回按当前条件现拉。请求开始立即清旧结果并显示关键词加载态、禁用搜索按钮；核心结果先出，热度后台回填；严格区分无结果与请求失败，旧请求与旧热度不能覆盖新搜索。 |
-| L1 | `P-RANK` | PC 排行榜 | 榜单分类、筛选、月榜、演员榜；大类/子榜/筛选/列表/分页/滚动全部记忆，详情返回保留。PC 1.2.181：翻页去重后无新内容最多再试 2 次即停止，loadingMore 用 finally+NonCancellable 复位不再永久卡「加载中」；翻页请求强制 refresh=true 与安卓一致。 |
-| L1 | `P-NEW` | PC 新剧 / 日历 | 新剧列表、上线日历；视图/分类/日期/分页/滚动存 PageMemo，从详情返回保留现场。 |
-| L1 | `P-HISTORY` | PC 历史页 | 本地/云端历史、筛选、管理、继续播。 |
-| L1 | `P-LIBRARY` | PC 收藏/预约/我的 | 收藏（云端拉取、取消收藏写云端）、预约、我的（账号与匹配码）。 |
+| L1 | `P-HOME` | PC 首页 | 推荐/漫剧/真人剧原生首页由 HomeScreens.kt（HomePage）承载，经 Main.kt 原生路由与侧栏直达。 |
+| L1 | `P-FIND` | PC 找剧 / 搜索 | 找剧/搜索由原生 FindScreen.kt（FindPage）承载，Main.kt 顶栏搜索与侧栏直达。 |
+| L1 | `P-RANK` | PC 排行榜 | 排行榜由原生 RankScreen.kt（RankPage）承载，Main.kt 原生路由接入。 |
+| L1 | `P-NEW` | PC 新剧 / 日历 | 新剧列表与上线日历由原生 NewScreen.kt（NewPage/CalendarRow/parseCalendarDay）承载。 |
+| L1 | `P-HISTORY` | PC 历史页 | 观看历史浏览与管理由原生 LibraryScreens.kt（HistoryPage/HistoryRow）承载，DetailScreen 复用 invalidateReserveAll。 |
+| L1 | `P-LIBRARY` | PC 收藏/预约/我的 | 收藏/预约/我的原生浏览页在 LibraryScreens.kt（FavoritePage/ReservePage/MinePage），经 Main.kt 原生路由接入。 |
 | L1 | `P-DETAIL` | PC 详情页 | 详情、选集、季、剧评、相关推荐、继续看。 |
 | L1 | `P-PLAYER` | PC 播放器 | 起播、切集、清晰度、倍速、队列、预取、看门狗、历史、弹幕、评论。**独立全屏播放页(进入播放隐藏「刷剧」侧栏)**；顶栏=返回/剧名·集数/详情·选集；底部控制条 播放/倍速/清晰度/选集/音量/全屏；Esc 退出播放。2026-12-19（1.2.171）：清晰度菜单可实时开关 GPU 画面增强，舞台尺寸防抖后传给引擎按最终显示尺寸直出；暂停时只记状态，恢复/起播生效。2026-12-22（1.2.176）：历史/续播点自然播到片尾时允许自动切一次下一集，后续集仍从 0 秒开始并保留 3 秒防连续跳集保护。2026-12-23（1.2.177）：下一集后台预热 probe/视频首帧/音频首段，片尾通过持久共享声卡直接接管，旧集尾部排空后无静音空洞接新集；预热失败/格式变化自动回退单集流程。2026-12-25（1.2.178）：片源探测拒绝半截输出；完整拿到时长、帧率、音轨才起播，不完整自动重试一次，仍失败则明确提示重试，不再用 25fps/时长0 缺省值造成音画不同步和 00:00。 |
 | L1 | `P-FEED` | PC 刷剧 | 整屏连播、换剧、预览不记历史；**后 5 部第一集真实流预取（warmFeed），进页即预拉下一页**。 |
 | L1 | `P-LOGIN` | PC 登录/配对 | 短信 MFA、账号 cookies、匹配码同步。 |
 | L1 | `P-DONATE` | PC 打赏浮层 | 展示打赏码，不接支付 SDK。 |
 | L1 | `A-SHELL` | Android App / 导航 | 初始化、路由栈、侧栏、返回、Pad/TV 适配。 |
+| L1 | `A-TVUI` | TV 界面骨架 / 组件与动效标准 | TV 苹果浅色风唯一版式与组件标准：960×540dp 画布（1080p@density2.0，模板px÷2=dp/sp）、颜色/字号令牌、TvTopNav/分段/按钮/海报卡/玻璃卡/榜单行/选集格契约、7 条禁止清单（禁省略号裁字/焦点不变灰/禁描边/禁卡片套框等）。可点击全 App 骨架原型（含组件&动效库页）：桌面 骨架重新制定版-20270101/骨架版-可点击体验.html；改动任何 TV 页面前先过本节点。 |
+| L1 | `A-TVREMOTE` | TV 遥控器操作逻辑标准 | 遥控交互唯一标准：导航层/内容区分层锁定（方向键不跨层）；导航仅确认键进内容区、内容区返回键回导航；上下寻焦=最近一行优先（垂直1/横向0.1）；找剧筛选=覆盖式下拉、打开锁焦点、X关闭回筛选按钮；状态变化焦点保持、弹窗焦点隔离、滚动=焦点整行对齐不切半行；文档含逐页面操作逻辑总表与自动验证脚本（test_remote/test_remote2/test_reach）。 |
 | L1 | `A-HOME` | Android 首页 | 三 tab、80dp 紧凑焦点信息条、竖向海报速览网格（TV 7 列/Pad 5 列）；不做首页继续看。Android 2.2.298：焦点信息用本次列表卡片快照，首包写 FreshAudit 对账。Android 2.2.299/2.2.300：取消上游仅 3 部的“猜你喜欢”和“继续发现”分组标题，所有本次卡片统一进网格；TV 一屏完整显示两排 14 部，7 列放大卡片，自适应高度完整圆角，首屏最多自动补到两排（14–15 张），之后仅在用户主动下翻接近底部时才补下一批，启动不再自动连环补页。Android 2.2.307–2.2.309 首次加载提速：列表数据改本机直连上游优先（服务器中转兜底）、首页 4 路并发一次铺满两排、封面统一转上游原生 webp 小图（ImageUrl.fast）并用 Coil 200MB 磁盘缓存与预热；2.2.308 进一步把 Go 取流 .so 初始化与清缓存推迟到首屏返回后，避免开机与主线程抢 CPU。2.2.310 全板块首屏提速：局域网自动直连本机服务器（收藏/历史桶/榜单菜单/图片转码不再绕公网）、排行榜菜单与榜单并发拉且预约图标不阻塞榜单、历史首屏不等自建桶（最多宽限 2.5s）且封面走 webp、找剧/新剧/收藏/预约封面统一拦截转 webp 并预热磁盘缓存。Android 2.2.304（用户明确要求 10 分钟缓存）：从推荐进详情/播放按返回时复用内存快照（保留卡片顺序、翻页游标和滚动位置），超过 10 分钟自动重拉；从侧栏菜单进推荐、切 tab、点换一批仍现拉最新。Android 2.2.311 二次提速（测试版电视实测后发布）：离开首页立即取消未完成补两排请求、列表解析前剥离冗余 cell_selector；找剧筛选面板与维度并发+本地签名直发；收藏跳过上架已下架 ID 干等、批量并发+增量上屏；历史首屏只拉官方第1页且后台历史同步只拉最近1页、合并只写变化项且保留内存索引；Go 取流初始化与后台任务加防重并延后、播放页懒触发兜底；首页首批不足7张补骨架占位。Android 2.2.312 闪退修复：TV 找剧页非输入态改用普通可聚焦文字框（不挂 BasicTextField、不注册系统输入法会话，根除小米电视 InputMethodManager must not return null 触发系统 Log.wtf 杀进程的闪退），仅按确定打字时才挂载输入框，键盘收起（WindowInsets.ime）自动退回普通框并恢复焦点；修复点最近搜索/联想词时光标 offset 越界导致 MultiParagraph 越界崩溃（safeSetQuery 光标夹紧），同关键词重复点不再闪空；新增全局未捕获异常即时写入 app.log 并同步上传服务器（requestUploadNowSync）。Android 2.2.305：首屏最多自动补两排（14–15 张）后停止，只有用户主动按下方向键并翻近底部才补下一批，修复启动后后台连环补页卡顿。 |
 | L1 | `A-FEED` | Android 刷剧 | 整屏连播、上下换剧；Android 2.2.297 TV 首次进入只选三个分类，播放中返回改为底部面板，打开面板暂停、退出真正回首页并清空现场/预载；首次分类按返回直接退出。Android 2.2.298：邻剧预载按设备内存自适应，窗口内任务复用/升级接管，退出清空并取消旧任务。Android 2.2.301：TV 返回菜单精简为退出刷剧/换分类/屏蔽这部剧，返回键继续播放；菜单与分类选择焦点闭环锁在面板内，方向键不再漏到侧栏“打赏”。 |
 | L1 | `A-DETAIL` | Android 详情页 | 详情、选集、季、剧评、相关推荐、继续看；fresh 详情先显示，账号状态/历史后台补并局部重试；简介默认两行折叠；选集每 50 集分段；Android 2.2.299 删除“快速跳集”（−10/输入框/+10/跳转）整块，上方选择分段、下方直接显示该段剧集；从播放返回恢复实际播放集与焦点。 |
@@ -761,7 +771,7 @@ flowchart LR
 | L4 | `X-AN-NET` | 网络安全配置(明文收窄) | res/xml/network_security_config.xml：默认只 HTTPS；仅 localhost/127.0.0.1(本机代理) 与 192.168.1.54(局域网签名/取流/更新) 允许明文；Manifest networkSecurityConfig 取代全局 usesCleartextTraffic。 |
 | L4 | `X-RELEASE` | 发布流水线 | tools/release.py 一条命令：bump→gradle 构建(tv/pad universal+2ABI、pc MSI)→verify_dex→stage→release_manifest 清单→scp+远端 sha 校验→prune_remote(留2版)→publish_github(gh release+写 github-release-tag)→copy_to_desktop。五参校验缺失即失败；私参不打印不入库。 |
 | L4 | `X-MANIFEST` | 发布清单生成 | tools/release_manifest.py 由 APK 目录生成 version-tv/hgpad.json：path/size/sha256 + abis(arm64-v8a/armeabi-v7a 各带 path/size/sha256)。 |
-| L4 | `X-PRIVATE-ENV` | 私参文件 release.env | 本地 KEY=VALUE(D:/kaixinguo-pc/backup/private/release.env，不入库)：SIGN_URL/PLAY_BASES/PLAY_TOKEN/UPDATE_BASES/HISTORY_BASE/DEVICE_*；release.py 读取注入构建，不打印不入库。 |
+| L4 | `X-PRIVATE-ENV` | 私参文件 release.env | 本地 KEY=VALUE(D:/开心果总代码仓库/backup/private/release.env，不入库)：SIGN_URL/PLAY_BASES/PLAY_TOKEN/UPDATE_BASES/HISTORY_BASE/DEVICE_*；release.py 读取注入构建，不打印不入库。 |
 | L4 | `X-SIGN-KEYSTORE` | 签名 keystore | android/debug.keystore(store/key=android, alias=androiddebugkey)；release 也用此签名保证老设备覆盖升级不被拒；PC 走 Compose MSI。 |
 | L4 | `X-DESKTOP-OUT` | 桌面留包目录「开心果apk」 | ~/Desktop/开心果apk：copy_to_desktop 只放最新 TV/Pad 两个通用包、旧 APK 自动清理。 |
 | L5 | `V-FLAGS` | 特性开关 | GET /api/flags 返回 flags.json(history_v2/resolver_v2/player_session_v2 等)。 |

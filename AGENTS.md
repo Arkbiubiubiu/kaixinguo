@@ -1,10 +1,18 @@
 # 开心果项目工作规则
 
+
+## -1. 手册统一归口（最高优先级 · 所有 Agent 必读）
+
+- **所有手册（设计/视觉/界面框架/遥控交互/工程规矩）的唯一查找与新增位置 = `D:\开心果总代码仓库\手册\`**。
+- 先读总目录：`D:\开心果总代码仓库\手册\00-手册总目录与规矩.md`。
+- 分类：手册顶层四个中文文件夹——`三端通用`（含审美留档与工程流程指针子目录）、`TV端`、`Pad端`（预留）、`PC端`（预留）。
+- 铁律：① 新增手册放对应端口子目录（三端通用/TV端/Pad端/PC端）并登记总目录；② 发现重叠当场同化合并，禁止留两份现行手册或另起同名文件；③ 旧版被合并手册已备份到 `backup\manuals-merge-20270101\`，不要再去备份里读规则；④ 桌面美化交付目录只放预览图与原型，不放手册副本。
+
 ## 0. 三处同步铁律（最高优先级 · 每一次更新/动作/修改/优化/发版都要做）
 
 任何一次更新、动作、修改、优化、发版，做完必须让**三个地方**是同一份（内容一致、sha256 一致）：
 
-1. **本机**：`D:\kaixinguo-pc` 实际工作区（真正的源文件）。
+1. **本机**：`D:\开心果总代码仓库` 实际工作区（真正的源文件）。
 2. **GitHub**：`git commit` + `git push origin main`；核对 `git rev-parse HEAD` == `git ls-remote origin refs/heads/main`。
 3. **服务器**：`ark1:/srv/hgtv-update`（线上看板 `/api/admin/tree` 读的 `tech-tree.html` 等）——`scp` 上传后回读 sha256 核对。
 
@@ -12,19 +20,20 @@
 
 ## 0.5 目录铁律（2026-12-17 用户定 · 最高优先级）
 
-**本机（所有盘）关于「开心果」的东西只允许有一个文件夹：`D:\kaixinguo-pc`。**
+**本机（所有盘）关于「开心果」的东西只允许有一个文件夹：`D:\开心果总代码仓库`。**
 （例外 = Windows 必须的：`%LOCALAPPDATA%\开心果` 安装目录、`%APPDATA%\KaixinguoPC` 数据/日志、桌面 `开心果apk` 交付夹、桌面/开始菜单快捷方式。）
 
 - 所有代码、文档、构建产物、备份、临时文件，一律放它里面（备份在 `backup/`，已 gitignore）。
+- **2027-01-01 Ark 新增总规矩**：开心果项目的**所有修改、优化、添加新内容**全部只在本文件夹（`D:\开心果总代码仓库`）里进行，不往其它盘/目录新建开心果项目文件。
 - 禁止在任何盘（`D:\` 根、`C:\` 根、`C:\Temp`、用户目录…）新建任何「开心果」「kaixinguo-xxx」「kxg-xxx」之类的文件夹 / 文件。
-- 任何脚本要写盘，必须写到 `D:\kaixinguo-pc` 里面（不许另开新文件夹）。
+- 任何脚本要写盘，必须写到 `D:\开心果总代码仓库` 里面（不许另开新文件夹）。
 - 每次收尾跑 `python tools/check_dir_hygiene.py` 自检（退出码 0 = 干净）。
 
 ## 1. 改任何功能前，先查架构世界树
 
 权威文件：`docs/TECH_TREE.md`
 可视化：`docs/tech-tree.html`（由 `docs/build_tech_tree.py` 生成；改节点/边后运行它重新生成）
-线上：运行看板 `/api/admin?token=…` 顶部「架构世界树」页签，或直接 `/api/admin/tree?token=…`；它读取服务器 `/srv/hgtv-update/tech-tree.html`。更新可视化后必须 `scp docs/tech-tree.html root@192.168.1.54:/srv/hgtv-update/tech-tree.html`，否则线上还是旧树。
+线上：运行看板 `/api/admin?token=…` 顶部「架构世界树」页签，或直接 `/api/admin/tree?token=…`；它读取服务器 `/srv/hgtv-update/tech-tree.html`。更新可视化后必须 `scp docs/tech-tree.html Ark@192.168.1.54:/srv/hgtv-update/tech-tree.html`，否则线上还是旧树。
 
 任何代码改动（功能、修复、UI、服务端、发版参数）都必须先：
 
